@@ -1,0 +1,22 @@
+# p44 on generic arm64 (such as openwrt in container)
+PLATFORM_NAME="P44 generic arm64"
+
+PLATFORM_RED_LED="missing"
+PLATFORM_GREEN_LED="missing"
+
+PLATFORM_BUTTON="missing"
+PLATFORM_BUTTON2="missing"
+
+#PLATFORM_LVGL_SPEC="/dev/dri/card0:128:64"
+
+#PLATFORM_HAS_BLE="1"
+
+PRODUCER="plan44"
+
+# product
+PRODUCT_IDENTIFIER="p44-xx-dev_p44-arm64-generic"
+
+# do not silence kernel log to console
+PRODUCT_CONSOLE_LOGS="1"
+# allow serial console logins (only if root pw is set)
+PRODUCT_CONSOLE_LOGIN="1"

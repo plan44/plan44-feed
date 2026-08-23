@@ -32,14 +32,18 @@ if [ $# -eq 2 -a "$1" = "--apply" ]; then
     cp ${PREPDIR}/p44_startup* ${CONFIGDIR}
     cp ${PREPDIR}/p44_property_* ${CONFIGDIR}
     cp ${PREPDIR}/p44custom.defs ${CONFIGDIR}
-    # - preliminary matter bridge config
+    # - matter bridge config
     cp ${PREPDIR}/p44mbrd_kvs ${CONFIGDIR}
+    # - matter controller config
+    cp ${PREPDIR}/p44mctrld_kvs ${CONFIGDIR}
     # - restore user accessible p44script dir
     cp -r ${PREPDIR}/p44script ${CONFIGDIR}
     # - restore domain level script storage
     cp -r ${PREPDIR}/scripts ${CONFIGDIR}
     # - restore config specific web pages
     cp -r ${PREPDIR}/www ${CONFIGDIR}
+    # - restore config specific resources
+    cp -r ${PREPDIR}/resources ${CONFIGDIR}
     # copy the complete config backup (for p44_startup to pick from or dispose of)
     if [ -f ${PREPDIR}/p44_startup -a -f ${PREPDIR}/sysupgrade.conf.backup.tgz ]; then
       if [ ! -d ${RESTOREDCFGDIR} ]; then

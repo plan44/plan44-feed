@@ -1,4 +1,4 @@
-# Copyright (c) 2016-2025 plan44.ch / Lukas Zeller, Zurich, Switzerland
+# Copyright (c) 2016-2026 plan44.ch / Lukas Zeller, Zurich, Switzerland
 #
 # Author: Lukas Zeller <luz@plan44.ch>
 
@@ -7,9 +7,9 @@ include $(TOPDIR)/rules.mk
 # name
 PKG_NAME:=p44-xx-diy-config
 # version of what we are downloading
-PKG_VERSION:=1.8.2.42
+PKG_VERSION:=2.8.4.4
 # version of this makefile
-PKG_RELEASE:=5
+PKG_RELEASE:=6
 
 # derive P44 platform identifier
 ifeq ($(CONFIG_TARGET_ramips_mt76x8_DEVICE_plan44_p44dsbomega2),y)
@@ -21,6 +21,18 @@ endif
 ifeq ($(CONFIG_TARGET_bcm27xx_bcm2709_DEVICE_rpi-2),y)
   P44_CONFIG_PLATFORM_IDENTIFIER:=raspberry-pi-2
 endif
+# first tests on the Onion EVB
+ifeq ($(CONFIG_TARGET_rockchip_cortexa7_DEVICE_onion_omega4-evb),y)
+  P44_CONFIG_PLATFORM_IDENTIFIER:=p44xx-omega4
+endif
+# actual p44-xx-base-omega4 board
+ifeq ($(CONFIG_TARGET_rockchip_cortexa7_DEVICE_plan44_p44-xx-omega4),y)
+  P44_CONFIG_PLATFORM_IDENTIFIER:=p44xx-omega4
+endif
+ifeq ($(CONFIG_TARGET_armsr_armv8_DEVICE_generic),y)
+  P44_CONFIG_PLATFORM_IDENTIFIER:=p44-arm64-generic
+endif
+
 
 
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)-$(P44_CONFIG_PLATFORM_IDENTIFIER)
@@ -69,6 +81,18 @@ define Build/Prepare
 	echo $(CONFIG_VERSION_NUMBER) > $(PKG_BUILD_DIR)/etc/p44version
 	# create feed name file
 	echo $(CONFIG_P44_FEED_NAME) > $(PKG_BUILD_DIR)/etc/p44feed
+endef
+
+
+# we need the kernel stuff for DTC overlay building
+include $(INCLUDE_DIR)/kernel.mk
+
+define Build/Compile
+	$(MAKE) -C $(PKG_BUILD_DIR) \
+		DTC="$(LINUX_DIR)/scripts/dtc/dtc" \
+		LINUX_DIR="$(LINUX_DIR)" \
+		LINUX_KARCH="$(LINUX_KARCH)" \
+		TARGET_DTS_DIR="$(TOPDIR)/target/linux/$(BOARD)/dts"
 endef
 
 

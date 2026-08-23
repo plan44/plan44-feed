@@ -15,17 +15,24 @@ if [[ $# -eq 2 ]]; then
       uci -q set network.lan.proto=dhcp
     fi
   elif [[ "${key}" == "ipv6" ]]; then
-    # remove not really existing enable flags
+    # remove remainders of wrong flag usage from the past
     uci -q delete network.lan.enabled
     uci -q delete network.lan6.enabled
-    # always disable on lan
-    uci -q set network.lan.ipv6=0
-    # always enabled on lan6, but disable entire interface when we have no ipv6
-    uci -q set network.lan6.ipv6=1
-    uci -q set network.lan6.disabled=$((!${val}))
-    # modify IPv6 flag for all other interfaces
+    uci -q delete network.lan6.ipv6
+    uci -q delete network.loopback.ipv6
+    # base interfaces need the ipv6 for enable/disable
+    uci -q set network.lan.ipv6=${val}
     uci -q set network.wlan.ipv6=${val}
-    uci -q set network.loopback.ipv6=${val}
+    # enable separate lan6/wlan6 interfaces only when we have ipv6
+    uci -q set network.lan6.disabled=$((!${val}))
+    uci -q set network.wlan6.disabled=$((!${val}))
+    # initialize dhcpv6 for configs that did not have reqaddress
+    # (migration of old config with proto "static"/link local only)
+    if ! uci -q get network.lan6.reqaddress >/dev/null ; then
+      uci -q set network.lan6.proto='dhcpv6'
+      uci -q set network.lan6.reqaddress='none'
+      uci -q set network.lan6.reqprefix='no'
+    fi
   elif [[ "${key}" == "ipaddr" ]]; then
     uci -q set network.lan.ipaddr=${val}
   elif [[ "${key}" == "netmask" ]]; then

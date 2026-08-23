@@ -1,0 +1,23 @@
+PLATFORM_NAME="P44 on Omega4"
+
+PLATFORM_RED_LED="missing"
+PLATFORM_GREEN_LED="led.sys"
+
+PLATFORM_BUTTON="missing"
+PLATFORM_BUTTON2="missing"
+
+PLATFORM_HAS_BLE="1"
+
+# default product and producer
+PRODUCT_IDENTIFIER="p44-xx-diy_p44xx-omega4"
+PRODUCER="DIY"
+
+# ubootenv might have dynamic overrides for PRODUCT_IDENTIFIER and PRODUCER
+PLATFORM_PRODUCT_IDENTIFIER_GETTER="fw_printenv p44product | sed -r -n -e '/^p44product=/s/.*=//' -e p"
+PRODUCER_GETTER="fw_printenv p44producer | sed -r -n -e '/^p44producer=/s/.*=//p'"
+
+# for now, do not silence kernel log to console
+PRODUCT_CONSOLE_LOGS="1"
+# also allow serial console logins (only if root pw is set)
+PRODUCT_CONSOLE_LOGIN="1"
+

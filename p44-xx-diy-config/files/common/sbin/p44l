@@ -38,7 +38,7 @@ fi
 
 if [ "${DUMPALL}" -ne "0" ]; then
   cd "${LOGDIR}"
-  cat @*.s "current"
+  cat @*.s "current" 2>/dev/null
 elif [ "${DUMP}" -ne "0" ]; then
   cat "${LOGDIR}/current"
 else

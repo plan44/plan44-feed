@@ -3,3 +3,4 @@
 /etc/opkg/extrafeeds.conf
 /boot/p44producer
 /boot/p44productidentifier
+/boot/P44*

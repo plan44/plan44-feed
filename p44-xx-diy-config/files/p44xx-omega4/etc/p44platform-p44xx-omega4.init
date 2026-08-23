@@ -1,0 +1,19 @@
+# FIXME: this is a ugly hack because GPIO1_B3/B4 are enabled for JTAG by
+#   some low level setting, maybe in UBOOT
+# See rv1103b/rv1106b Technical Reference Manual Part 1 v1.0
+# - page 375, description of GPIO1_IOC_JTAG_M2_CON
+# - page 201, "6.5 Interface Description"
+# - page 649, "30.6.9 SDMMC IOMUX With JTAG"
+
+# need to clear bit 0 in GPIO1_IOC_JTAG_M2_CON to allow GPIO1_B3 and GPIO1_B4 work as I/O, not JTAG
+devmem 0x20180810 32 0x00010000
+
+# need to clear bit 3 in GPIO0_A_IOC_GRF_JTAG_CONO to allow GPIO0_A5 and GPIO0_A6 to work as I/O
+# Note: even if this is bit was set by default, these GPIOs did work normally (as console and OLED i2c)
+devmem 0x201B0804 32 0x00080000
+
+# same bit 3 in GPIO0_B_IOC_GRF_JTAG_CONO exists for GPIO_B4/5, but rv1103b does not have these pins
+# Still, set to disable
+devmem 0x201C0804 32 0x00080000
+# Note: Bits 0..2 in GPIO0_B_IOC_GRF_JTAG_CONO select which CPU to connect the JTAG to
+#  default is 1=CortexA7; 2=HPMCU, 4=LPMCU, 0=reserved

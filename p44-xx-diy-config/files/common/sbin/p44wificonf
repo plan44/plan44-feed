@@ -43,10 +43,12 @@ if [[ $# -eq 2 ]]; then
     if [[ "${val}" == "1" ]]; then
       uci -q set wireless.radio0.disabled="0"
       uci -q set network.wlan.disabled="0"
+      uci -q set network.wlan6.disabled="0"
       uci -q set wireless.cli_radio0.disabled="0"
     else
       uci -q set wireless.cli_radio0.disabled="1"
       uci -q set network.wlan.disabled="1"
+      uci -q set network.wlan6.disabled="1"
       if [[ "${ap}" == "0" ]]; then
         # disable radio when access point is also disabled
         uci -q set wireless.radio0.disabled="1"
@@ -59,7 +61,7 @@ if [[ $# -eq 2 ]]; then
     # activate
     /etc/init.d/network reload
     if [[ $(uci -q get wireless.cli_radio0.disabled) == "0" ]]; then
-      wifi
+      wifi reload
       # in the background, verify that we actually got a connection in 30 seconds
       $0 verify 30 &
     fi
@@ -96,6 +98,21 @@ if [[ $# -eq 2 ]]; then
     else
       echo "$0 verify $2: STA/CLI not enabled, no check needed"
     fi
+    exit 0
+  elif [[ "${key}" == "band" ]]; then
+    if [[ "${val}" == "5g" ]]; then
+      uci set wireless.radio0.band='5g'
+      uci set wireless.radio0.htmode='HE20'
+    elif [[ "${val}" == "2g" ]]; then
+      uci set wireless.radio0.band='2g'
+      uci set wireless.radio0.htmode='HT20'
+    else
+      echo "unknown band $val";
+      exit 1
+    fi
+    exit 0
+  elif [[ "${key}" == "country" ]]; then
+    uci set wireless.radio0.country="${val}"
     exit 0
   else
     # parameter for either cli or ap

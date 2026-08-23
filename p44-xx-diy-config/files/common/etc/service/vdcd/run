@@ -12,24 +12,52 @@ if [ -z "${PRODUCT_MODEL}" ]; then
 fi
 
 
+if [ -e "/tmp/vdcd-prevent-restart" ]; then
+  echo "device is scheduled for reboot, prevent restart"
+  sleep 1
+  exit 1
+fi
+
+
 # default features
 APPNAME=vdcd
 EXECUTABLE=${APPNAME}
-WITHHUE=${PRODUCT_HAS_HUE-0}
-WITHOLA=${PRODUCT_HAS_OLA-0}
-WITHDMX=${PRODUCT_HAS_DMX-0}
-WITHSTATIC=${PRODUCT_HAS_TINKER-0}
-WITHEXTERNAL=${PRODUCT_HAS_TINKER-0}
-WITHLEDCHAIN=${PRODUCT_HAS_LEDCHAIN-0}
-WITHLVGL=${PRODUCT_HAS_DISPLAY-0}
+WITHHUE=${PRODUCT_HAS_HUE:-0}
+WITHMCTRLD=${PRODUCT_HAS_MCTRLD:-0}
+WITHOLA=${PRODUCT_HAS_OLA:-0}
+WITHDMX=${PRODUCT_HAS_DMX:-0}
+WITHSTATIC=${PRODUCT_HAS_TINKER:-0}
+WITHEXTERNAL=${PRODUCT_HAS_TINKER:-0}
+WITHLEDCHAIN=${PRODUCT_HAS_LEDCHAIN:-0}
+WITHLVGL=${PRODUCT_HAS_DISPLAY:-0}
+RED_LED="${PLATFORM_RED_LED:-missing}"
+GREEN_LED="${PLATFORM_GREEN_LED:-missing}"
+BUTTON="${PLATFORM_BUTTON:-missing}"
+BUTTON2="${PLATFORM_BUTTON2:-missing}"
 LOGLEVEL=5
 LOGOPTS="--logsymbols"
 WEBUIPATH="/index.html"
 EXTRAOPTS=
 
+# optional Matter controller support
+if [ "${WITHMCTRLD}" = 1 -a "${PRODUCT_MCTRLD_STANDARD}" != 1 ]; then
+  # property flag decides
+  WITHMCTRLD="0"
+  MCTRLDENABLEFLAG=/flash/p44_property_p44mctrld
+  if [ -e "${MCTRLDENABLEFLAG}" ]; then
+    # actual enable flag overrides default
+    WITHMCTRLD="$(cat ${MCTRLDENABLEFLAG})"
+  fi
+fi
+
 INITSCRIPT=
 if [ -n "${PRODUCT_INITSCRIPT}" ]; then
   INITSCRIPT="--initscript ${PRODUCT_INITSCRIPT}"
+fi
+
+UISCRIPT=
+if [ -n "${PRODUCT_UISCRIPT}" ]; then
+  INITSCRIPT="--uiscript ${PRODUCT_UISCRIPT}"
 fi
 
 # setup script (runs at startup, until successful, then it is deleted)
@@ -58,7 +86,7 @@ fi
 
 # button usage mode
 LLBUTTON=
-if [ "${PLATFORM_BUTTON_LOWLEVEL}" = '1' ]; then
+if [ "${PLATFORM_BUTTON_LOWLEVEL}" = 1 ]; then
   LLBUTTON="--llbutton"
 fi
 
@@ -70,46 +98,52 @@ fi
 
 # derive values
 HUEDEVICES=
-if [ "${WITHHUE}" = '1' ]; then
+if [ "${WITHHUE}" = 1 ]; then
   HUEDEVICES="--huelights"
 fi
 STATICDEVICES=
-if [ "${WITHSTATIC}" = '1' ]; then
+if [ "${WITHSTATIC}" = 1 ]; then
   STATICDEVICES='--staticdevices'
 fi
 EXTERNALDEVICES=
-if [ "${WITHEXTERNAL}" = '1' ]; then
+if [ "${WITHEXTERNAL}" = 1 ]; then
   EXTERNALDEVICES='--externaldevices 8999 --externalnonlocal'
 fi
 LEDCHAINDEVICES=
-if [ "${WITHLEDCHAIN}" = '1' ]; then
+if [ "${WITHLEDCHAIN}" = 1 ]; then
   if [ -n "${PLATFORM_LEDCHAIN_TYPE}" ]; then
   LEDCHAINDEVICES="--ledchain ${PLATFORM_LEDCHAIN_TYPE}:${PLATFORM_LEDCHAIN_DEVICE}:${PLATFORM_LEDCHAIN_NUMLEDS}"
   else
     LEDCHAINDEVICES="--ledchain none"
   fi
 fi
+MATTERDEVICES=
+if [ "${WITHMCTRLD}" = 1 ]; then
+  MATTERDEVICES='--matterdevices 8977'
+fi
 OLADEVICES=
-if [ "${WITHOLA}" = '1' ]; then
+if [ "${WITHOLA}" = 1 ]; then
   if [ -x "/usr/bin/olad" ]; then
     OLADEVICES='--ola'
   fi
 fi
 DMXDEVICES=
-if [ "${WITHDMX}" = '1' -a -n "${PLATFORM_DMXUART}" ]; then
+if [ "${WITHDMX}" = 1 -a -n "${PLATFORM_DMXUART}" ]; then
   DMXDEVICES="--dmx ${PLATFORM_DMXUART}"
 fi
 LVGLDISPLAY=
-if [ "${WITHLVGL}" = '1' -a -n "${PLATFORM_LVGL_SPEC}" ]; then
+if [ "${WITHLVGL}" = 1 -a -n "${PLATFORM_LVGL_SPEC}" ]; then
   LVGLDISPLAY="--lvgl ${PLATFORM_LVGL_SPEC}"
 fi
 
 
+
 # run the executable
 exec ${EXECUTABLE} \
-  --redled "${PLATFORM_RED_LED}" \
-  --greenled "${PLATFORM_GREEN_LED}" \
-  --button "${PLATFORM_BUTTON}" \
+  --redled "${RED_LED}" \
+  --greenled "${GREEN_LED}" \
+  --button "${BUTTON}" \
+  --button2 "${BUTTON2}" \
   ${LLBUTTON} \
   --productname "${PRODUCT_MODEL}" \
   --hostname "${UNIT_HOSTNAME}" \
@@ -133,6 +167,7 @@ exec ${EXECUTABLE} \
   --saveoutputs \
   --novdcapi \
   ${SETUPSCRIPT} \
+  ${UISCRIPT} \
   ${INITSCRIPT} \
   ${LVGLDISPLAY} \
   ${HUEDEVICES} \
@@ -141,6 +176,7 @@ exec ${EXECUTABLE} \
   ${OLADEVICES} \
   ${DMXDEVICES} \
   ${LEDCHAINDEVICES} \
+  ${MATTERDEVICES} \
   -l ${LOGLEVEL} \
   ${LOGOPTS} \
   --dontlogerrors \

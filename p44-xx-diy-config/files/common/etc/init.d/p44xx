@@ -1,5 +1,5 @@
 #!/bin/sh /etc/rc.common
-# Copyright (c) 2016-2025 plan44.ch/luz
+# Copyright (c) 2016-2026 plan44.ch/luz
 START=99
 
 boot() {
@@ -33,6 +33,8 @@ boot() {
   source /tmp/p44defs
 
   # test for custom overrides
+  # Note: this is for legacy compatibility only,
+  #       for pure defs (no scripting!), use /flash/p44custom.defs, read by p44maintd
   if [ -f "/flash/p44_startup_defs" ]; then
     logger -p daemon.notice -t ${DEVICE} "custom startup defs"
     source /flash/p44_startup_defs
@@ -112,13 +114,29 @@ boot() {
     uci commit system
   fi
 
-  # platform specifics
+  # run platform specific init
   if [ -e "/etc/p44platform-${PLATFORM_IDENTIFIER}.init" ]; then
     logger -p daemon.notice -t ${DEVICE} "custom platform init"
     source "/etc/p44platform-${PLATFORM_IDENTIFIER}.init"
   fi
 
-  # product specifics
+  # load product specific DT overlay if any
+  PROD_DTBO="/lib/firmware/device-tree/overlays-available/${PRODUCT_IDENTIFIER}.dtbo"
+  PROD_DTBO_LINK="/lib/firmware/device-tree/overlays/10_${PRODUCT_IDENTIFIER}.dtbo"
+  if [ -e "${PROD_DTBO}" ]; then
+    # there is a product specific overlay, which should be linked for installation at start
+    if [ ! -h "${PROD_DTBO_LINK}" ]; then
+      # needs to be linked, but only one with "10_" prefix may exist
+      mkdir -p "/lib/firmware/device-tree/overlays"
+      rm /lib/firmware/device-tree/overlays/10_*.dtbo
+      # - link the new, previously missing product's overlay
+      ln -s "${PROD_DTBO}" "${PROD_DTBO_LINK}"
+      # - activate right now
+      dtoverlay "${PROD_DTBO_LINK}"
+    fi
+  fi
+
+  # run product specific init
   if [ -e "/etc/p44product-${PRODUCT_IDENTIFIER}.init" ]; then
     logger -p daemon.notice -t ${DEVICE} "custom product init"
     source "/etc/p44product-${PRODUCT_IDENTIFIER}.init"

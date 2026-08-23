@@ -1,34 +1,41 @@
 config interface 'loopback'
-	option ifname 'lo'
+	option device 'lo'
 	option proto 'static'
 	option ipaddr '127.0.0.1'
 	option netmask '255.0.0.0'
-	option ipv6 '1'
 
 config globals 'globals'
 	option ula_prefix 'auto'
 
-# station mode WiFi
+# station mode WiFi v4
 config interface 'wlan'
 	option proto 'dhcp'
 	option hostname 'p44-xx-WiFi'
+	option ipv6 '1'
 	option disabled '1'
-	option ipv6 '0'
+
+# station mode WiFi v6
+config interface 'wlan6'
+  option device '@wlan'
+  option proto 'dhcpv6'
+  option reqaddress 'none'
+  option reqprefix 'no'
+	option disabled '1'
 
 # Ethernet v4
 config interface 'lan'
-	option ifname 'eth0'
+	option device 'eth0'
 	option proto 'dhcp'
 	option hostname 'p44-xx-LAN'
-	option ipv6 '0'
-
-# Ethernet v6 link local only
-config interface 'lan6'
-	option ifname 'eth0'
-	option proto 'static'
-	option hostname 'p44-xx-LAN-v6'
-	option disabled '0'
 	option ipv6 '1'
+
+# Ethernet v6
+config interface 'lan6'
+	option device '@lan'
+	option proto 'dhcpv6'
+	option reqaddress 'none'
+	option reqprefix 'no'
+	option disabled '0'
 
 # AP mode WiFi
 config interface 'wlanap'

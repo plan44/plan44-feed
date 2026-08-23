@@ -1,0 +1,17 @@
+#!/bin/sh
+
+case "$1" in
+  list)
+    echo '{ "maint": { "cmd": "String" } }'
+  ;;
+  call)
+    case "$2" in
+      maint)
+        read input
+        [ -n "$input" ] || input="{}"
+        request="$(printf '{"method":"POST","uri":"","peer":"127.0.0.1","data":%s}' "$input")"
+        exec p44maintd --json "$request" 2>/dev/null
+      ;;
+    esac
+  ;;
+esac

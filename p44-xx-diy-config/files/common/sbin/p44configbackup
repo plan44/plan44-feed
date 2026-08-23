@@ -10,7 +10,7 @@ CONFIGDIR=/flash
 rm -rf ${PREPDIR}  >/dev/null 2>&1
 mkdir -p ${PREPDIR} >/dev/null 2>&1
 # - defs
-p44maintd --defs >${PREPDIR}/p44defs
+p44maintd --defs >${PREPDIR}/p44defs 2>/dev/null
 # - platform specifics
 cp /etc/config/network /etc/config/wireless /etc/config/system ${PREPDIR} >/dev/null 2>&1
 # - general
@@ -24,14 +24,18 @@ cp ${CONFIGDIR}/p44custom.defs ${PREPDIR} >/dev/null 2>&1
 cp ${CONFIGDIR}/p44userlevel ${PREPDIR} >/dev/null 2>&1
 cp ${CONFIGDIR}/p44_startup* ${PREPDIR} >/dev/null 2>&1
 cp ${CONFIGDIR}/p44_property_* ${PREPDIR} >/dev/null 2>&1
-# - preliminary matter bridge config
+# - matter bridge config
 cp ${CONFIGDIR}/p44mbrd_kvs ${PREPDIR} >/dev/null 2>&1
+# - matter controller config
+cp ${CONFIGDIR}/p44mctrld_kvs ${PREPDIR} >/dev/null 2>&1
 # - user's p44script written files (p44script data dir)
 cp -r ${CONFIGDIR}/p44script ${PREPDIR} >/dev/null 2>&1
 # - domain level script storage
 cp -r ${CONFIGDIR}/scripts ${PREPDIR} >/dev/null 2>&1
 # - config specific web pages
 cp -r ${CONFIGDIR}/www ${PREPDIR} >/dev/null 2>&1
+# - config specific other resources
+cp -r ${CONFIGDIR}/resources ${PREPDIR} >/dev/null 2>&1
 # - also include the complete openwrt config backup, which will document/cover any
 #   special configs, extra packages etc.
 sysupgrade -b ${PREPDIR}/sysupgrade.conf.backup.tgz >/dev/null 2>&1

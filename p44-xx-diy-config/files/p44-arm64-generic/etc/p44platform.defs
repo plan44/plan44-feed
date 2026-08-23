@@ -1,0 +1,2 @@
+# Note: no platform identifier getter, always default!
+# firmware makefile appends platform and OS identifiers here:
