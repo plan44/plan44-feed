@@ -5,12 +5,16 @@
       "ubus": {
         "vdcd": [ "*" ],
         "p44dev": [ "*" ],
+        "leddata": [ "*" ],
+        "featureapi": [ "*" ],
       },
     },
     "write": {
       "ubus": {
         "vdcd": [ "*" ],
         "p44dev": [ "*" ],
+        "leddata": [ "*" ],
+        "featureapi": [ "*" ],
       },
     }
   }

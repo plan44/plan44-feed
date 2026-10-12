@@ -7,12 +7,12 @@ include $(TOPDIR)/rules.mk
 # name
 PKG_NAME:=vdcd
 # version of what we are downloading
-PKG_VERSION:=2.8.4.4
+PKG_VERSION:=2.8.4.6
 # version of this makefile
-PKG_RELEASE:=286
+PKG_RELEASE:=287
 
 PKG_SOURCE_PROTO:=git
-PKG_SOURCE_VERSION:=791c5390159eb63ffced9f64c855c1592d43f86f
+PKG_SOURCE_VERSION:=c98674f6fb95525f898ab331b210baea2bc6e41f
 # Hash can be regenerated with make package/${PKG_NAME}/check FIXUP=1
 PKG_MIRROR_HASH:=skip
 PKG_SOURCE_URL:=https://github.com/plan44/vdcd.git
