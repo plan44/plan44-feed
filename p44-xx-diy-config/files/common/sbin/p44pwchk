@@ -5,10 +5,36 @@ p44maintd --defs >/tmp/p44defs
 source /tmp/p44defs
 
 # check if the password is safe
-rm /tmp/pwchk >/dev/null 2>&1
-mg44 -A /tmp/pwchk ${PRODUCT_MODEL} ${PRODUCT_WEBADMIN_USER} ${PRODUCT_WEBADMIN_USER}
-Q="$(cat /tmp/pwchk)"
-rm /tmp/pwchk >/dev/null 2>&1
-grep -q "$Q" /flash/webui_authfile >/dev/null 2>&1
-UNSAFEPW=$?
-test "${UNSAFEPW}" = "1"
+SAFEPW=1 # assume safe, any unsafe detected will clear this
+# the unsafe default password
+DEFAULTPW="${PRODUCT_WEBADMIN_PW:-${PRODUCT_WEBADMIN_USER}}"
+
+MG44="/usr/bin/mg44"
+if [ -x "${MG44}" ]; then
+  # we do have mg44 installed, need to check legacy http auth
+  rm /tmp/pwchk >/dev/null 2>&1
+  mg44 -A /tmp/pwchk "${PRODUCT_MODEL}" "${PRODUCT_WEBADMIN_USER}" "${DEFAULTPW}"
+  Q="$(cat /tmp/pwchk)"
+  rm /tmp/pwchk >/dev/null 2>&1
+  if grep -q "$Q" /flash/webui_authfile >/dev/null 2>&1; then
+    SAFEPW=0
+    #echo "mg44 password is unsafe"
+  fi
+fi
+
+UHTTPD="/usr/sbin/uhttpd"
+if [ -x "${UHTTPD}" ]; then
+  # none of the passwords is allowed to be the standard pw
+  USERINDEX=0
+  ID=""
+  DEFAULTHASH="$($UHTTPD -m "${DEFAULTPW}")"
+  while PWHASH="$(uci -q get rpcd.@login[${USERINDEX}].password)"; do
+    if [ "${PWHASH}" = "${DEFAULTHASH}" ]; then
+      SAFEPW=0
+      #echo "uhttpd/rcpd password is unsafe"
+    fi
+    USERINDEX=$((USERINDEX + 1))
+  done
+fi
+
+test "${SAFEPW}" = "1"

@@ -1,0 +1,52 @@
+#!/bin/sh
+
+if [ $# -lt 2 -o $# -gt 3 ]; then
+  echo "usage: $0 [--noreload] <username> <password>"
+  exit 1
+fi
+
+DORELOAD=1 # reload rpcd by default
+if [[ "$1" == "--noreload" ]]; then DORELOAD=0; shift 1; fi
+
+NEWUSER="$1"
+NEWPW="$2"
+
+# obtain system information vars
+p44maintd --defs >/tmp/p44defs
+source /tmp/p44defs
+
+MG44="/usr/bin/mg44"
+if [ -x "${MG44}" ]; then
+  # we do have mg44 installed, need to update legacy http auth
+  ${MG44} -A /flash/webui_authfile "${PRODUCT_MODEL}" "${NEWUSER}" "${NEWPW}"
+fi
+
+UHTTPD="/usr/sbin/uhttpd"
+if [ -x "${UHTTPD}" ]; then
+  # create or update rpcd login
+  ROLE="webadmin"
+  USERINDEX=0
+  ID=""
+  while WEBUSER="$(uci -q get rpcd.@login[${USERINDEX}].username)"; do
+    if [ "${WEBUSER}" = "${NEWUSER}" ]; then
+      # already exists
+      ID="@login[${USERINDEX}]"
+      break
+    fi
+    USERINDEX=$((USERINDEX + 1))
+  done
+  if [ -z "${ID}" ]; then
+    # need to add user
+    ID="$(uci add rpcd login)"
+    uci -q set "rpcd.${ID}.username=${NEWUSER}"
+  fi
+  # anyway: make sure read and write permissions are ok, too
+  [ "$(uci -q get rpcd.${ID}.read)" = "${ROLE}" ] || uci -q add_list "rpcd.${ID}.read=${ROLE}"
+  [ "$(uci -q get rpcd.${ID}.write)" = "${ROLE}" ] || uci -q add_list "rpcd.${ID}.write=${ROLE}"
+  # anyway: update password
+  uci -q set "rpcd.${ID}.password=$($UHTTPD -m "${NEWPW}")"
+  uci commit rpcd
+  if [[ "${DORELOAD}" == "1" ]]; then
+    /etc/init.d/rpcd reload
+  fi
+fi

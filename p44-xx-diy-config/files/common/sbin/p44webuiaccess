@@ -1,0 +1,49 @@
+#!/bin/sh
+
+if [ "$1" = "unsafe" ]; then
+  # allow unsafe from now on (restarts webservers)
+  ENABLEUNSAFE=1
+elif [ "$1" = "check" ]; then
+  ENABLEUNSAFE=0
+else
+  echo "usage: $0 unsafe   # configure for unsafe access and restart webservers"
+  echo "usage: $0 check    # adjust configuration to allow or deny unsafe access, may do server reload"
+  exit 1
+fi
+
+# obtain system information vars
+p44maintd --defs >/tmp/p44defs
+source /tmp/p44defs
+
+MG44="/usr/bin/mg44"
+MG44UNSAFELOGINFLAG="/tmp/mg44defaultloginok"
+if [ -x "${MG44}" ]; then
+  if [ "${ENABLEUNSAFE}" = "1" ]; then
+    touch "${MG44UNSAFELOGINFLAG}"
+    # mg44 startup script does the check automatically based on MG44UNSAFELOGINFLAG
+    sv restart mg44
+  fi
+fi
+
+UHTTPD="/usr/sbin/uhttpd"
+DOCROOT="/www-beta"
+if [ -x "${UHTTPD}" ]; then
+  # we might need to switch part of the config and restart
+  if [ "${PRODUCT_WEBUI_SAFEPW_ONLY}" = "1" -a "${ENABLEUNSAFE}" != "1" ] && ! /sbin/p44pwchk; then
+    # we need safe password, but none is set, and temp unsafe usage is disabled
+    uci set uhttpd.main.home="${DOCROOT}/lockedweb"
+    uci -q delete uhttpd.main.ubus_prefix
+    uci -q delete uhttpd.main.ubus_socket
+    uci -q delete uhttpd.main.ubus_cors
+    uci -q delete uhttpd.main.cgi_prefix
+    uci -q delete uhttpd.main.lua_prefix
+  else
+    # normal operation
+    uci set uhttpd.main.home="${DOCROOT}"
+    uci set uhttpd.main.ubus_prefix='/ubus'
+    uci set uhttpd.main.ubus_socket='/var/run/ubus/ubus.sock'
+    uci set uhttpd.main.ubus_cors='0'
+  fi
+  uci commit uhttpd
+  /etc/init.d/uhttpd reload
+fi

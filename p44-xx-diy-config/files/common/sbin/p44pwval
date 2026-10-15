@@ -1,0 +1,52 @@
+#!/bin/sh
+
+# check login and make sure it is also migrated to uhttpd
+if [[ $# -ne 2 ]]; then
+  echo "usage: $0 <username> <password>"
+  echo "- ok when this is a valid login now and after migration to uhttpd"
+  exit 1
+fi
+
+USER="$1"
+PW="$2"
+
+# obtain system information vars
+p44maintd --defs >/tmp/p44defs
+source /tmp/p44defs
+
+VALIDLOGIN=0
+
+# check if given login works in mg44
+MG44="/usr/bin/mg44"
+AUTHFILE="/flash/webui_authfile"
+if [ -x "${MG44}" -a -e "${AUTHFILE}" ]; then
+  # we still have mg44, this is the truth
+  rm /tmp/pwchk >/dev/null 2>&1
+  mg44 -A /tmp/pwval "${PRODUCT_MODEL}" "${USER}" "${PW}"
+  Q="$(cat /tmp/pwval)"
+  rm /tmp/pwval >/dev/null 2>&1
+  if [ -n "$Q" ]; then
+    if grep -q "$Q" "${AUTHFILE}" >/dev/null 2>&1; then
+      VALIDLOGIN=1
+    fi
+  fi
+else
+  # no mg44, uhttpd login must match
+  ROLE="webadmin"
+  RESP="$(ubus call session login "{'username':'${USER}','password':'${PW}'}" 2>/dev/null)"
+  SID="$(printf '%s\n' "${RESP}" | jsonfilter -e '@.ubus_rpc_session' 2>/dev/null)"
+  ubus call session destroy "{'ubus_rpc_session':'${SID}'}" >/dev/null 2>&1
+  if [ -n "${SID}" ]; then
+    VALIDLOGIN=1
+  fi
+fi
+
+if [ "${VALIDLOGIN}" = "1" ]; then
+  # update everything with this login (might exist in uhttpd or not)
+  # Note: --noreload to prevent rpcd restart here, where we might be within an ubus call
+  /sbin/p44setlogin --noreload "${USER}" "${PW}"
+  exit 0
+else
+  # failed, unknown login
+  exit 1
+fi

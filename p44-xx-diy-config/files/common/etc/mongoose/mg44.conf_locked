@@ -1,0 +1,14 @@
+# configuration for plan44 variant of mongoose (mg44)
+
+# "+" prefix = enable on IPv4 + IPv6, "s" suffix = https
+listening_ports +80,+443s
+static_file_cache_control must-revalidate, max-age=30
+ssl_certificate /etc/mongoose/mg.crt
+ssl_cache_timeout 2000
+enable_keep_alive yes
+keep_alive_timeout_ms 2000
+# need 2 threads at least to be able to abort running requests
+num_threads 10
+files_changed_at_restart yes
+document_root /www/lockedweb
+enable_directory_listing no

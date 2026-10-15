@@ -11,6 +11,8 @@ rm -rf ${PREPDIR}  >/dev/null 2>&1
 mkdir -p ${PREPDIR} >/dev/null 2>&1
 # - defs
 p44maintd --defs >${PREPDIR}/p44defs 2>/dev/null
+# - ubootenv for debugging/recovery (never restored automatically)
+fw_printenv >${PREPDIR}/fwenv 2>/dev/null
 # - platform specifics
 cp /etc/config/network /etc/config/wireless /etc/config/system ${PREPDIR} >/dev/null 2>&1
 # - general
@@ -36,6 +38,8 @@ cp -r ${CONFIGDIR}/scripts ${PREPDIR} >/dev/null 2>&1
 cp -r ${CONFIGDIR}/www ${PREPDIR} >/dev/null 2>&1
 # - config specific other resources
 cp -r ${CONFIGDIR}/resources ${PREPDIR} >/dev/null 2>&1
+# - openthread border router config
+cp -r /etc/openthread ${PREPDIR} >/dev/null 2>&1
 # - also include the complete openwrt config backup, which will document/cover any
 #   special configs, extra packages etc.
 sysupgrade -b ${PREPDIR}/sysupgrade.conf.backup.tgz >/dev/null 2>&1

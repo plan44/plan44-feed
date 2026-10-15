@@ -28,6 +28,17 @@ boot() {
   done
   cd ${PREV}
 
+  # WIP: as long as main UI is mg44, uhttpd must be disabled or actually run the beta webui
+  if [ -e /etc/service/mg44 -a -x /usr/bin/mg44 ]; then
+    # uhttpd can only run if we have the beta UI installed
+    if [ ! -d /www-beta ]; then
+      /etc/init.d/uhttpd disable
+      /etc/init.d/uhttpd stop
+      uci set uhttpd.main.enabled='0'
+      uci commit uhttpd
+    fi
+  fi
+
   # obtain system information vars
   p44maintd --defs >/tmp/p44defs
   source /tmp/p44defs
@@ -41,23 +52,27 @@ boot() {
   fi
 
   # make sure we have a ubus login
-  USERINDEX=0
-  while WEBUSER=$(uci get rpcd.@login[${USERINDEX}].username); do
-    if [ "${WEBUSER}" = "${PRODUCT_WEBADMIN_USER}" ]; then
-      # already exists
-      break;
-    fi
+  UHTTPD="/usr/sbin/uhttpd"
+  if [ -x "${UHTTPD}" ]; then
+    USERINDEX=0
     WEBUSER=""
-    USERINDEX=$((${USERINDEX}+1))
-  done
-  if [ -z "${WEBUSER}" ]; then
-    # need new default login
-    ID=$(uci add rpcd login)
-    uci -q set rpcd.${ID}.username="${PRODUCT_WEBADMIN_USER}"
-    uci -q set rpcd.${ID}.password=$(uhttpd -m ${PRODUCT_WEBADMIN_USER})
-    uci -q add_list rpcd.${ID}.read="webadmin"
-    uci -q add_list rpcd.${ID}.write="webadmin"
-    uci commit rpcd
+    while WEBUSER="$(uci -q get rpcd.@login[${USERINDEX}].username)"; do
+      if [ "${WEBUSER}" = "${PRODUCT_WEBADMIN_USER}" ]; then
+        # already exists
+        break
+      fi
+      WEBUSER=""
+      USERINDEX=$((USERINDEX + 1))
+    done
+    if [ -z "${WEBUSER}" ]; then
+      # need new default login
+      ID="$(uci add rpcd login)"
+      uci -q set "rpcd.${ID}.username=${PRODUCT_WEBADMIN_USER}"
+        uci -q set "rpcd.${ID}.password=$(${UHTTPD} -m "${PRODUCT_WEBADMIN_PW:-${PRODUCT_WEBADMIN_USER}}")"
+      uci -q add_list "rpcd.${ID}.read=webadmin"
+      uci -q add_list "rpcd.${ID}.write=webadmin"
+      uci commit rpcd
+    fi
   fi
 
   # update u2pnpd UPnP announcement details
@@ -152,18 +167,83 @@ boot() {
   if [ "${PRODUCT_HAS_OLA}" = "1" ]; then
     # make sure olad is configured to run at startup and is running now
     if [ ! -h /etc/rc.d/S*olad ]; then
-      echo "enabling OLA"
+      logger -p daemon.notice -t ${DEVICE}  "enabling OLA"
       /etc/init.d/olad enable
       /etc/init.d/olad start
     fi
   else
     # make sure olad is not configured to run at startup and is not running now
     if [ -h /etc/rc.d/S*olad ]; then
-      echo "disabling OLA"
+      logger -p daemon.notice -t ${DEVICE}  "disabling OLA"
       /etc/init.d/olad disable
       /etc/init.d/olad stop
     fi
   fi
+
+  # enable or disable OpenThread Border Router when we have a ZBT-2 connected
+
+  get_active_thread_dataset()
+  {
+    ot-ctl dataset active -x 2>/dev/null | tr -d '\r' | sed -n '/^[0-9A-Fa-f]\{80,\}/p;q'
+  }
+
+  wait_for_otbr()
+  {
+    local i=0
+    while [ "$i" -lt 20 ]; do
+      ot-ctl state >/dev/null 2>&1 && return 0
+      sleep 1
+      i=$((i + 1))
+    done
+    return 1
+  }
+
+  OTBRSRV="/etc/init.d/otbr-agent"
+  if [ -x "${OTBRSRV}" ]; then
+    # we do have the otbr package installed
+    THREADTTY=""
+    for DEV in /sys/bus/usb/devices/*; do
+      [ -r "$DEV/idVendor" ] || continue
+      [ -r "$DEV/idProduct" ] || continue
+      ID="$(cat "$DEV/idVendor"):$(cat "$DEV/idProduct")"
+      # check for vid:pid of ZBT-2
+      [ "$ID" = "303a:831a" ] || continue
+      THREADTTY="$(find "$DEV/" -path '*/tty/tty*' -type d 2>/dev/null | sed -n 's#.*/tty/##p; q')"
+      break
+    done
+    if [ -n "${THREADTTY}"  -a "${PRODUCT_HAS_OTBR}" = "1" ]; then
+      # enable otbr-agent
+      if ! $OTBRSRV enabled; then
+        logger -p daemon.notice -t ${DEVICE} "enabling otbr on /dev/${THREADTTY}"
+        uci set otbr-agent.wpan0.uart_device="/dev/$THREADTTY"
+        uci set otbr-agent.@otbr-agent[0].infra_if_name='eth0'
+        uci commit otbr-agent
+        $OTBRSRV enable
+        $OTBRSRV start
+        if wait_for_otbr; then
+          THREADDATASET="$(get_active_thread_dataset)"
+          if [ -z "${THREADDATASET}" ]; then
+            logger -p daemon.notice -t ${DEVICE} "no active dataset - create new one"
+            ot-ctl dataset init new
+            ot-ctl dataset networkname "${UNIT_HOSTNAME}"
+            ot-ctl dataset panid 0x44ab
+            ot-ctl dataset channel 20
+            ot-ctl dataset commit active
+          fi
+          ot-ctl ifconfig up
+          ot-ctl thread start
+        fi
+      fi
+    else
+      # no thread dongle or no PRODUCT_HAS_OTBR, disable otbr-agent
+      if $OTBRSRV enabled; then
+        logger -p daemon.notice -t ${DEVICE} "no thread usb dongle - disabling otbr"
+        $OTBRSRV stop
+        $OTBRSRV disable
+      fi
+    fi
+  fi
+
 
   # MIDI setup - custom or default
   if [ "${PRODUCT_HAS_MIDIRTP}" = '1' -a -x "/usr/bin/rtpmidid" -a -x "/usr/bin/aconnect" ]; then
@@ -184,6 +264,9 @@ boot() {
     logger -p daemon.notice -t ${DEVICE} "silencing kernel messages to console now"
     echo "0" >/proc/sys/kernel/printk
   fi
+
+  # check for correct (safe/unsafe) web UI access
+  /sbin/p44webuiaccess check
 
   # start runit
   /sbin/runsvdir-start &

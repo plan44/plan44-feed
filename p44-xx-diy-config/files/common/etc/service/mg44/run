@@ -57,7 +57,23 @@ fi
 
 # check if we have a non-zero password file, if not, create default
 if [ ! -s /flash/webui_authfile ]; then
-  mg44 -A /flash/webui_authfile ${PRODUCT_MODEL} ${PRODUCT_WEBADMIN_USER} ${PRODUCT_WEBADMIN_USER}
+  mg44 -A /flash/webui_authfile "${PRODUCT_MODEL}" "${PRODUCT_WEBADMIN_USER}" "${PRODUCT_WEBADMIN_PW-${PRODUCT_WEBADMIN_USER}}"
+fi
+
+UNSAFELOGINFLAG="/tmp/mg44defaultloginok"
+if [ "${PRODUCT_WEBUI_SAFEPW_ONLY}" = "1" ]; then
+  # webui password must be safe, otherwise it must be temporarily enabled locally on the device UI
+  if ! /sbin/p44pwchk; then
+    # password is not safe, we need flag from local UI to enable it
+    if [ -e "${UNSAFELOGINFLAG}" ]; then
+      # allow unsafe login now, but remove flag for next restart
+      rm "${UNSAFELOGINFLAG}"
+    else
+      # start mg44 with info UI only
+      MG44CONF="/etc/mongoose/mg44.conf_locked"
+      APPARGS=${MG44CONF}
+    fi
+  fi
 fi
 
 # start mg44, using config file from /tmp

@@ -16,7 +16,7 @@ if [ $# -eq 2 -a "$1" = "--apply" ]; then
     exit 1
   fi
   # - shut down daemons
-  sv stop p44mbrd vdcd mg44
+  sv stop p44mbrd p44mctrld vdcd mg44
   # - replace config
   cd ${PREPDIR}
   if [ "$2" -eq 1 -o "$2" -eq 3 ]; then
@@ -44,6 +44,8 @@ if [ $# -eq 2 -a "$1" = "--apply" ]; then
     cp -r ${PREPDIR}/www ${CONFIGDIR}
     # - restore config specific resources
     cp -r ${PREPDIR}/resources ${CONFIGDIR}
+    # - restore openthread border router config
+    cp -r ${PREPDIR}/etc/openthread /etc
     # copy the complete config backup (for p44_startup to pick from or dispose of)
     if [ -f ${PREPDIR}/p44_startup -a -f ${PREPDIR}/sysupgrade.conf.backup.tgz ]; then
       if [ ! -d ${RESTOREDCFGDIR} ]; then
