@@ -7,9 +7,9 @@ include $(TOPDIR)/rules.mk
 # name
 PKG_NAME:=ace-p44script
 # version of what we are downloading, last digit is p44 changes version
-PKG_VERSION:=1.35.4.5
+PKG_VERSION:=1.35.4.6
 # version of this makefile
-PKG_RELEASE:=11
+PKG_RELEASE:=12
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_VERSION:=main
