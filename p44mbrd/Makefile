@@ -73,8 +73,9 @@ OUT_DIR:=$(PKG_BUILD_DIR)/out/openwrt
 
 # Note: --project must be specified relative to CHIP_ROOT
 define Build/Configure
-	mkdir -p $(OUT_DIR) && cd $(OUT_DIR) && \
-		$(CONFIGURE_VARS) $(PKG_BUILD_DIR)/src/third_party/connectedhomeip/scripts/configure \
+	mkdir -p $(OUT_DIR) $(dir $(CHIP_BUILD_ENV_DIR)) && cd $(OUT_DIR) && \
+		$(CONFIGURE_VARS) flock "$(CHIP_BUILD_ENV_DIR).lock" \
+			$(PKG_BUILD_DIR)/src/third_party/connectedhomeip/scripts/configure \
 			--build-env-dir="$(CHIP_BUILD_ENV_DIR)" \
 			--project=../.. \
 			--target=$(GNU_TARGET_NAME) \
