@@ -4,6 +4,37 @@ on [github.com/wendlers/rcswitch-kmod](https://github.com/wendlers/rcswitch-kmod
 
 Full credits to Stefan Wendler <sw@kaltpost.de> for this kernel module!
 
+Linux 6.12 / Raspberry Pi migration notes (November 2026)
+------------------------------------------------------
+
+Release 4 acquires GPIOs before publishing sysfs callbacks and unwinds all
+resources on initialization failure. A failed GPIO request in older releases
+left sysfs entries pointing into an unloaded module. Unloading now removes the
+sysfs group before releasing GPIOs.
+
+The attributes now use modes 0220 (`command`) and 0664 (`power`). Linux 6.12
+warns about and masks world-write permissions at runtime, so the old compile-time
+permission-check override is no longer sufficient. Root retains write access;
+adjust group ownership where non-root application access is required.
+
+The module parameters still take absolute Linux GPIO numbers. The Pi's
+`pinctrl-bcm2835` / `pinctrl-bcm2711` driver now uses a dynamic GPIO base, so the
+historic `tx_gpio=17` default need not address BCM GPIO17. Inspect the controller:
+
+```sh
+for chip in /sys/class/gpio/gpiochip*; do
+  echo "$chip"
+  cat "$chip/label" "$chip/base" "$chip/ngpio"
+done
+```
+
+For the main BCM pinctrl controller, use `tx_gpio=<base + BCM pin number>`;
+for example, a reported base of 512 means BCM GPIO17 is `tx_gpio=529`.
+Do not assume that base across boards or boots. Keep `en_gpio=-1` unless a
+separate enable line is actually wired. RF timing and the chosen pin must be
+verified on hardware. With a wrong/unavailable GPIO, release 4 should fail to
+load cleanly without leaving `/sys/kernel/rcswitch` behind.
+
 This README is also an extract of the original, containing the relevant parts for
 operating the kernel module via sysfs, but leaves out information which only applies
 to the original project.

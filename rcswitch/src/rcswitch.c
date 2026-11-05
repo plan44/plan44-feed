@@ -79,7 +79,7 @@ MODULE_PARM_DESC(tx_repeat, "Number of how many times a message is repeated (def
 DEFINE_SPINLOCK(send_lock);
 
 /* Central send method - for detais see below */
-void send(const char *command);
+static void send(const char *command);
 
 
 /* SYSFS: send command to switch */
@@ -94,11 +94,9 @@ static ssize_t sysfs_command_store(struct kobject *kobj, struct kobj_attribute *
     return count;
 }
 
-/* generally, giving write-all access is a bad idea, so VERIFY_OCTAL_PERMISSIONS called by __ATTR prevents this.
-   However, in this case we knowingly want to allow it, hence VERIFY_OCTAL_PERMISSIONS must be overridden. */
-#undef VERIFY_OCTAL_PERMISSIONS
-#define VERIFY_OCTAL_PERMISSIONS(perms) (perms)
-static struct kobj_attribute command_attribute = __ATTR(command, 0222, NULL, sysfs_command_store);
+/* sysfs rejects world-writable attributes, including at runtime in Linux 6.12.
+   Use root/group write access; deployments can adjust ownership if needed. */
+static struct kobj_attribute command_attribute = __ATTR(command, 0220, NULL, sysfs_command_store);
 
 /* SYSFS: get power state: on (1)/off (0)/disabled (-1) */
 static ssize_t sysfs_power_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
@@ -129,7 +127,7 @@ static ssize_t sysfs_power_store(struct kobject *kobj, struct kobj_attribute *at
     return count;
 }
 
-static struct kobj_attribute power_attribute = __ATTR(power, 0666, sysfs_power_show ,sysfs_power_store);
+static struct kobj_attribute power_attribute = __ATTR(power, 0664, sysfs_power_show ,sysfs_power_store);
 
 /* SYSFS: List of all attributes exported to sysfs */
 static struct attribute *attrs[] = {
@@ -179,7 +177,7 @@ static struct kobject *rcswitch_kobj;
 /**
  * Make code-word out of a group, channel code and status
  */
-char *get_code_word(char* group, int channel_code, int status)
+static char *get_code_word(char* group, int channel_code, int status)
 {
     int i = 0;
     int ret_pos = 0;
@@ -233,7 +231,7 @@ char *get_code_word(char* group, int channel_code, int status)
 /**
  * Transmit high low/pulse, each a multible of pulse_duration.
  */
-void transmit(int high_count, int low_count)
+static void transmit(int high_count, int low_count)
 {
     gpio_set_value(tx_gpio, 1);
     udelay(pulse_duration * high_count);
@@ -244,7 +242,7 @@ void transmit(int high_count, int low_count)
 /**
  * Sends a code word using 0, F or 1.
  */
-void send_tri_state(char* code_word)
+static void send_tri_state(char* code_word)
 {
     int repeat = 0;
     int i = 0;
@@ -290,7 +288,7 @@ void send_tri_state(char* code_word)
  * '11111A0' 	- Switch channel A off for address '11111'
  * '11111B1' 	- Switch channel B on  for address '11111'
  */
-void send(const char *command)
+static void send(const char *command)
 {
     static char  address[] = {0, 0, 0, 0, 0, 0};
     int   channel = 0;
@@ -361,25 +359,6 @@ static int __init rcswitch_init(void)
     printk(KERN_INFO "rcswitch: init");
     printk(KERN_INFO "rcswitch: using tx_repeat of %d\n", tx_repeat);
 
-    /* register sysfs entry */
-    rcswitch_kobj = kobject_create_and_add("rcswitch", kernel_kobj);
-
-    if(!rcswitch_kobj)
-    {
-        return -ENOMEM;
-    }
-
-    ret = sysfs_create_group(rcswitch_kobj, &attr_group);
-
-    if(ret)
-    {
-        kobject_put(rcswitch_kobj);
-        return ret;
-    }
-
-    printk(KERN_INFO "rcswitch: registered command interface under: /sys/kernel/rcswitch/command\n");
-    printk(KERN_INFO "rcswitch: registered power   interface under: /sys/kernel/rcswitch/power\n");
-
     /* register TX-GPIO */
     ret = gpio_request_one(tx_gpio, GPIOF_OUT_INIT_LOW, "rcswitch_tx");
 
@@ -398,10 +377,8 @@ static int __init rcswitch_init(void)
 
         if(ret)
         {
-            gpio_free(tx_gpio);
-
             printk(KERN_ERR "rcswitch: unable to request GPIO for EN: %d\n", ret);
-            return ret;
+            goto err_free_tx;
         }
 
         printk(KERN_INFO "rcswitch: using gpio #%d for EN\n", en_gpio);
@@ -411,6 +388,31 @@ static int __init rcswitch_init(void)
         printk(KERN_INFO "rcswitch: EN disabled\n");
     }
 
+    /* Publish callbacks only after all GPIOs are ready. */
+    rcswitch_kobj = kobject_create_and_add("rcswitch", kernel_kobj);
+    if (!rcswitch_kobj) {
+        ret = -ENOMEM;
+        goto err_free_en;
+    }
+
+    ret = sysfs_create_group(rcswitch_kobj, &attr_group);
+    if (ret) {
+        kobject_put(rcswitch_kobj);
+        goto err_free_en;
+    }
+
+    printk(KERN_INFO "rcswitch: registered command interface under: /sys/kernel/rcswitch/command\n");
+    printk(KERN_INFO "rcswitch: registered power   interface under: /sys/kernel/rcswitch/power\n");
+    return 0;
+
+err_free_en:
+    if (en_gpio != -1) {
+        gpio_set_value(en_gpio, 0);
+        gpio_free(en_gpio);
+    }
+err_free_tx:
+    gpio_set_value(tx_gpio, 0);
+    gpio_free(tx_gpio);
     return ret;
 }
 
@@ -421,7 +423,8 @@ static void __exit rcswitch_exit(void)
 {
     printk(KERN_INFO "rcswitch: exit\n");
 
-    /* remove kobj */
+    /* Remove callbacks and wait for active accesses before releasing GPIOs. */
+    sysfs_remove_group(rcswitch_kobj, &attr_group);
     kobject_put(rcswitch_kobj);
 
 
