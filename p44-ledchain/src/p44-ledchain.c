@@ -876,7 +876,7 @@ static u32 finishBitGenerator(devPtr_t dev)
 #define STAT_INFO 0 // statistic info dump for every update
 
 
-void update_leds(const char *buff, size_t len, devPtr_t dev)
+static void update_leds(const char *buff, size_t len, devPtr_t dev)
 {
   LedChip_t chipType;
   LedLayout_t layoutType;
