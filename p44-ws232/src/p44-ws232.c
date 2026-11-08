@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Complete-frame UART DMA for WS232. No tty buffering or PIO fallback. */
 #include <linux/clk.h>
+#include <linux/compat.h>
 #include <linux/completion.h>
 #include <linux/delay.h>
 #include <linux/dmaengine.h>
@@ -9,6 +10,8 @@
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/kref.h>
+#include <linux/jiffies.h>
+#include <linux/limits.h>
 #include <linux/ktime.h>
 #include <linux/workqueue.h>
 #include <linux/miscdevice.h>
@@ -23,6 +26,7 @@
 #include <linux/serial_reg.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
+#include "p44ws232.h"
 
 #define WS_CPR 0xf4
 #define WS_DLF 0xc0
@@ -35,7 +39,7 @@ module_param(uart, int, 0444);
 MODULE_PARM_DESC(uart, "Select already-enabled, unbound RV1103B UART 0/1/2; -1: DT only");
 static unsigned int baud = 3000000;
 module_param(baud, uint, 0444);
-MODULE_PARM_DESC(baud, "Baud rate: 3000000 or 2500000 (DT may override)");
+MODULE_PARM_DESC(baud, "Initial baud rate, subject to clock/divisor capability (DT may override)");
 static unsigned int max_frame = 16384;
 module_param(max_frame, uint, 0444);
 MODULE_PARM_DESC(max_frame, "Maximum complete encoded frame bytes (default 16384, max 1 MiB)");
@@ -51,6 +55,7 @@ struct ws232 {
 	struct work_struct finish_work;
 	struct workqueue_struct *workqueue;
 	ktime_t reset_after;
+	ktime_t ended_at;
 	unsigned long tx_timeout;
 	int tx_result;
 	struct device *dev;
@@ -134,7 +139,8 @@ static void ws_finish(struct work_struct *work)
 	if (!ret)
 		ret = drain;
 	/* Observation is conservative: the wire became idle no later than now. */
-	ws->reset_after = ktime_add_us(ktime_get(), ws->treset_us);
+	ws->ended_at = ktime_get();
+	ws->reset_after = ktime_add_us(ws->ended_at, ws->treset_us);
 	ws->tx_result = ret;
 	if (ret) {
 		ws->fault = true;
@@ -172,6 +178,111 @@ static void ws_wait_reset(struct ws232 *ws)
 		us = DIV_ROUND_UP_ULL(remaining, 1000);
 		usleep_range(us, us + 50);
 	}
+}
+
+static bool ws_valid_config(u32 baudrate, u32 reset_us)
+{
+	return baudrate && baudrate <= U32_MAX / 16 &&
+		reset_us >= 50 && reset_us <= 1000000;
+}
+
+/* Caller owns the baud clock exclusively, and has joined UART transmission. */
+static int ws_program_baud(struct ws232 *ws, u32 baudrate)
+{
+	unsigned long target = (unsigned long)baudrate * 16;
+	unsigned long rate, divisor;
+	int ret;
+
+	/* clk_set_rate temporarily lifts this consumer's own exclusive hold,
+	 * while respecting other consumers' protection; no ownership gap.
+	 */
+	ret = clk_set_rate(ws->baudclk, target);
+	if (ret)
+		return ret;
+	rate = clk_get_rate(ws->baudclk);
+	divisor = DIV_ROUND_CLOSEST_ULL((u64)rate, target);
+	if (!divisor || divisor > 65535 ||
+	    DIV_ROUND_CLOSEST_ULL((u64)rate, divisor * 16) != baudrate)
+		return -ERANGE;
+	ws_write(ws, UART_LCR, UART_LCR_DLAB | UART_LCR_WLEN7);
+	ws_write(ws, UART_DLL, divisor & 0xff);
+	ws_write(ws, UART_DLM, divisor >> 8);
+	writel(0, ws->regs + WS_DLF);
+	ws_write(ws, UART_LCR, UART_LCR_WLEN7);
+	if ((ws_read(ws, UART_LCR) & (UART_LCR_DLAB | 3)) != UART_LCR_WLEN7)
+		return -EIO;
+	return 0;
+}
+
+static int ws_reconfigure(struct ws232 *ws, const struct p44ws232_config *config)
+{
+	ktime_t deadline;
+	int ret;
+
+	ret = ws_wait_idle(ws, true);
+	if (ret)
+		return ret;
+	if (ws->fault)
+		return -EIO;
+	if (config->baud != ws->baud) {
+		ret = ws_program_baud(ws, config->baud);
+		if (ret) {
+			if (ws_program_baud(ws, ws->baud)) {
+				ws->fault = true;
+				dev_err(ws->dev, "baud rollback failed; reload required\n");
+				return -EIO;
+			}
+			return ret;
+		}
+	}
+	ws->baud = config->baud;
+	ws->treset_us = config->treset_us;
+	/* Extend from the last wire-end observation, not from ioctl time.
+	 * Never shorten a reset interval already owed to the preceding frame.
+	 */
+	deadline = ktime_add_us(ws->ended_at, ws->treset_us);
+	if (ktime_after(deadline, ws->reset_after))
+		ws->reset_after = deadline;
+	return 0;
+}
+
+static long ws_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+{
+	struct ws232 *ws = file->private_data;
+	struct p44ws232_config config;
+	void __user *ptr = (void __user *)arg;
+	int ret;
+
+	if (cmd != P44WS232_IOC_GET_CONFIG && cmd != P44WS232_IOC_SET_CONFIG)
+		return -ENOTTY;
+	if (cmd == P44WS232_IOC_SET_CONFIG) {
+		if (!(file->f_mode & FMODE_WRITE))
+			return -EBADF;
+		if (copy_from_user(&config, ptr, sizeof(config)))
+			return -EFAULT;
+		if (!ws_valid_config(config.baud, config.treset_us))
+			return -EINVAL;
+	}
+	if (mutex_lock_interruptible(&ws->lock))
+		return -ERESTARTSYS;
+	if (ws->dead) {
+		ret = -ENODEV;
+	} else if (cmd == P44WS232_IOC_GET_CONFIG) {
+		config.baud = ws->baud;
+		config.treset_us = ws->treset_us;
+		ret = copy_to_user(ptr, &config, sizeof(config)) ? -EFAULT : 0;
+	} else {
+		ret = ws_reconfigure(ws, &config);
+	}
+	mutex_unlock(&ws->lock);
+	return ret;
+}
+
+static unsigned long ws_timeout(size_t len, u32 baudrate)
+{
+	u64 ticks = DIV_ROUND_UP_ULL((u64)len * 9 * HZ, baudrate) + msecs_to_jiffies(500);
+
+	return min_t(u64, ticks, MAX_SCHEDULE_TIMEOUT);
 }
 
 static ssize_t ws_send(struct file *file, const char __user *data, size_t len,
@@ -225,7 +336,7 @@ static ssize_t ws_send(struct file *file, const char __user *data, size_t len,
 	reinit_completion(&ws->idle);
 	ws->tx_result = 0;
 	/* WS232 is 7N1: nine wire bits per encoded byte. */
-	ws->tx_timeout = msecs_to_jiffies(DIV_ROUND_UP_ULL((u64)len * 9000, ws->baud) + 500);
+	ws->tx_timeout = ws_timeout(len, ws->baud);
 	ws->active = true;
 	dma_async_issue_pending(ws->chan);
 	/* Ordered queue permits requeueing after idle while the previous worker
@@ -262,6 +373,8 @@ static const struct file_operations ws_fops = {
 	.release = ws_release,
 	.write = ws_send,
 	.fsync = ws_fsync,
+	.unlocked_ioctl = ws_ioctl,
+	.compat_ioctl = compat_ptr_ioctl,
 };
 
 static void ws_clocks_off(struct ws232 *ws)
@@ -279,7 +392,6 @@ static int ws_probe(struct platform_device *pdev)
 	struct dma_slave_config cfg = { };
 	struct dma_slave_caps caps;
 	struct ws232 *ws;
-	unsigned long rate, divisor;
 	u32 shift, width, cpr, status;
 	int id, ret;
 	bool dedicated = of_device_is_compatible(dev->of_node, "plan44,rv1103b-ws232");
@@ -309,9 +421,8 @@ static int ws_probe(struct platform_device *pdev)
 	device_property_read_u32(dev, "plan44,baud", &ws->baud);
 	device_property_read_u32(dev, "plan44,max-frame-bytes", &ws->max_frame);
 	device_property_read_u32(dev, "plan44,treset-us", &ws->treset_us);
-	if ((ws->baud != 3000000 && ws->baud != 2500000) ||
-	    !ws->max_frame || ws->max_frame > WS_MAX_FRAME ||
-	    ws->treset_us < 50 || ws->treset_us > 1000000) {
+	if (!ws_valid_config(ws->baud, ws->treset_us) ||
+	    !ws->max_frame || ws->max_frame > WS_MAX_FRAME) {
 		ret = -EINVAL;
 		goto free;
 	}
@@ -331,7 +442,7 @@ static int ws_probe(struct platform_device *pdev)
 	ret = clk_prepare_enable(ws->pclk);
 	if (ret)
 		goto free;
-	ret = clk_set_rate_exclusive(ws->baudclk, ws->baud * 16);
+	ret = clk_set_rate_exclusive(ws->baudclk, (unsigned long)ws->baud * 16);
 	if (ret)
 		goto pclk_off;
 	ret = clk_prepare_enable(ws->baudclk);
@@ -340,12 +451,6 @@ static int ws_probe(struct platform_device *pdev)
 	ret = reset_control_deassert(ws->reset);
 	if (ret)
 		goto clocks_off;
-	rate = clk_get_rate(ws->baudclk);
-	divisor = rate / (ws->baud * 16);
-	if (!divisor || divisor > 65535 || rate % (ws->baud * 16)) {
-		ret = -ERANGE;
-		goto clocks_off;
-	}
 	cpr = readl(ws->regs + WS_CPR);
 	if (((cpr >> 16) & 0xff) * 16 != 64) {
 		ret = -ENODEV;
@@ -361,15 +466,9 @@ static int ws_probe(struct platform_device *pdev)
 	ws_write(ws, UART_MCR, 0); /* No hardware flow control or RS485 delays. */
 	ws_write(ws, UART_FCR, UART_FCR_ENABLE_FIFO | UART_FCR_CLEAR_RCVR |
 		 UART_FCR_CLEAR_XMIT | UART_FCR_R_TRIG_10);
-	ws_write(ws, UART_LCR, UART_LCR_DLAB | UART_LCR_WLEN7);
-	ws_write(ws, UART_DLL, divisor & 0xff);
-	ws_write(ws, UART_DLM, divisor >> 8);
-	writel(0, ws->regs + WS_DLF); /* Integer divisor, no stale fractional part. */
-	ws_write(ws, UART_LCR, UART_LCR_WLEN7);
-	if ((ws_read(ws, UART_LCR) & (UART_LCR_DLAB | 3)) != UART_LCR_WLEN7) {
-		ret = -EIO;
+	ret = ws_program_baud(ws, ws->baud);
+	if (ret)
 		goto clocks_off;
-	}
 	ws->chan = dma_request_chan(dev, "tx");
 	if (IS_ERR(ws->chan)) {
 		ret = PTR_ERR(ws->chan);
@@ -403,7 +502,8 @@ static int ws_probe(struct platform_device *pdev)
 		goto channel_put;
 	}
 	/* First write must also observe reset idle since UART setup. */
-	ws->reset_after = ktime_add_us(ktime_get(), ws->treset_us);
+	ws->ended_at = ktime_get();
+	ws->reset_after = ktime_add_us(ws->ended_at, ws->treset_us);
 	snprintf(ws->name, sizeof(ws->name), "p44ws232-uart%d", id);
 	ws->workqueue = alloc_ordered_workqueue(ws->name, WQ_MEM_RECLAIM);
 	if (!ws->workqueue) {

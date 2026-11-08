@@ -4,7 +4,7 @@ include $(INCLUDE_DIR)/kernel.mk
 
 PKG_NAME:=p44-ws232
 PKG_VERSION:=1
-PKG_RELEASE:=5
+PKG_RELEASE:=6
 PKG_LICENSE:=GPL-2.0-only
 PKG_BUILD_DIR:=$(KERNEL_BUILD_DIR)/$(PKG_NAME)
 
@@ -32,11 +32,19 @@ define Build/Compile
 	+$(KERNEL_MAKE) M="$(PKG_BUILD_DIR)" modules
 	$(TARGET_CC) $(TARGET_CPPFLAGS) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
 		-Wall -Wextra -o $(PKG_BUILD_DIR)/p44ws232-send $(PKG_BUILD_DIR)/p44ws232-send.c
+	$(TARGET_CC) $(TARGET_CPPFLAGS) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
+		-Wall -Wextra -o $(PKG_BUILD_DIR)/p44ws232-config $(PKG_BUILD_DIR)/p44ws232-config.c
+endef
+
+define Build/InstallDev
+	$(INSTALL_DIR) $(1)/usr/include/linux
+	$(INSTALL_DATA) ./src/p44ws232.h $(1)/usr/include/linux/
 endef
 
 define KernelPackage/p44-ws232/install
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/p44ws232-send $(1)/usr/bin/
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/p44ws232-config $(1)/usr/bin/
 endef
 
 $(eval $(call KernelPackage,p44-ws232))

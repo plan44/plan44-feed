@@ -40,7 +40,8 @@ WS28xx idle low. There is no internal polarity inversion in this prototype.
   the next write checks the same deadline. `close()` does not cancel or wait for
   the accepted frame. Device unbind/removal waits for drain and reset before
   releasing resources, even after the submitting file has been closed.
-- Rejects O_NONBLOCK writes. No termios, read, poll or ioctl interface. A signal
+- Rejects O_NONBLOCK writes. No termios, read or poll interface. Configuration
+  ioctls are described below. A signal
   can interrupt a writer waiting for the previous frame without cancelling that
   frame; successful write means accepted, not proof of completed transmission.
 - A completion worker handles DMA/drain timeouts and faults the device until
@@ -148,20 +149,84 @@ Optional properties override module defaults:
 
 | Property | Default | Accepted |
 | --- | --- | --- |
-| `plan44,baud` | 3000000 | 3000000 or 2500000 |
+| `plan44,baud` | 3000000 | Positive, hardware-representable baud; no allowlist |
 | `plan44,max-frame-bytes` | 16384 | 1..1048576, within DMA mapping/segment limits |
 | `plan44,treset-us` | 120 | 50..1000000; choose for the actual LEDs |
 
 Required inherited properties: `reg-shift = <2>`, `reg-io-width = <4>`,
 `baudclk`/`apb_pclk` clocks, `tx` DMA channel, and the chosen default pinctrl state.
-Only known RV1103B UART addresses with a 64-byte FIFO are accepted. Exact baud
-clock divisibility is checked and the baud clock rate is held exclusive. No
+Only known RV1103B UART addresses with a 64-byte FIFO are accepted. The clock and
+integer divisor must produce the requested baud when rounded to an integer;
+sub-baud clock-fraction rounding is allowed. The baud clock rate is held exclusive. No
 runtime clock gating during frames. System suspend is not supported/tested.
 
 Use `uart=-1` (the default) for dedicated DT nodes. Apply at boot or create the
 node through an overlay while the ordinary UART is disabled/unbound. Changing
 `compatible` on an already-bound live node does not transfer driver ownership.
 The overlay is an example, not automatically installed or applied by the package.
+
+## Runtime baud and TReset configuration (release 6)
+
+DT/module settings are **initial defaults**, not fixed for the lifetime of the
+binding. Userspace can read/change settings without modifying DT or reloading:
+
+```sh
+p44ws232-config /dev/p44ws232-uart1
+p44ws232-config -b 2800000 -t 150 /dev/p44ws232-uart1
+# Change only TReset, preserving baud:
+p44ws232-config -t 120 /dev/p44ws232-uart1
+```
+
+The package installs `p44ws232-config` and stages the public header
+`src/p44ws232.h` as `<linux/p44ws232.h>` for builds. Example API use:
+
+```c
+#include <sys/ioctl.h>
+#include <linux/p44ws232.h>
+
+struct p44ws232_config cfg;
+if (ioctl(fd, P44WS232_IOC_GET_CONFIG, &cfg) < 0) { /* handle errno */ }
+cfg.baud = 2800000;
+cfg.treset_us = 150;
+if (ioctl(fd, P44WS232_IOC_SET_CONFIG, &cfg) < 0) { /* handle errno */ }
+```
+
+The ABI is two fixed-width 32-bit fields (8 bytes), with GET/SET request numbers
+and a compat-pointer handler for 32-bit applications on a compat-enabled kernel.
+SET needs a writable fd. Unknown requests return ENOTTY. Settings are per UART,
+shared across its open fds and retained across close/open until rebind or another
+SET; applications sharing a UART must coordinate their settings.
+
+GET takes a consistent snapshot without itself joining active DMA; it still
+serializes with other callers holding the writer lock. SET is
+synchronous: it waits for the previous DMA/UART drain before touching clocks or
+settings, and serializes with writes/removal. It changes baud and TReset together.
+A signal while waiting leaves the old frame/settings intact. No frame is aborted.
+Different UART instances retain independent settings.
+
+There is **no baud-rate allowlist**, for ioctls or module/DT configuration. Zero
+and multiplication-overflow values are invalid. The clock framework chooses the
+source rate, then the UART divisor must reproduce the requested baud to the
+nearest integer baud; impossible clock/divisor settings return an error such as
+ERANGE/EBUSY. Small fractional-clock rounding is accepted. Format remains 7N1.
+TReset retains its 50..1000000-us range; frame-buffer size remains a bind-time
+allocation, not part of the ioctl.
+
+If clock/register programming fails, the old baud is restored and software
+settings remain unchanged. If restoration also fails, the device faults and
+requires rebind/reload before more frames can be accepted. A failed SET must
+therefore be checked by the application.
+
+Increasing TReset extends the existing deadline from the last observed wire end;
+it does not start a new full reset interval at ioctl time. Decreasing it never
+shortens a reset already owed to the preceding frame. Subsequent frames use the
+new value. If the old frame has been idle longer than both intervals, a settings
+change adds no reset sleep.
+
+`p44ledchaintest -U` still leaves non-TTY baud alone. Configure it through the
+ioctl/helper first (including 2.5 Mbaud when desired); no new termios emulation is
+provided. Runtime configuration, especially switching rates with other UART DMA
+active, still needs hardware validation.
 
 ## Parallel UARTs
 
