@@ -1,0 +1,33 @@
+/dts-v1/;
+/plugin/;
+
+/* Opt-in parallel example; verify both pin routes against the application.
+ * Both xfer groups include RX as well as TX. Neither UART may remain bound
+ * to the serial driver. Apply before binding, not over an active owner.
+ */
+/ {
+	fragment@0 {
+		target = <&uart1>;
+		__overlay__ {
+			compatible = "plan44,rv1103b-ws232";
+			status = "okay";
+			plan44,baud = <3000000>;
+			plan44,max-frame-bytes = <16384>;
+			plan44,treset-us = <120>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&uart1m1_xfer_pins>;
+		};
+	};
+	fragment@1 {
+		target = <&uart2>;
+		__overlay__ {
+			compatible = "plan44,rv1103b-ws232";
+			status = "okay";
+			plan44,baud = <3000000>;
+			plan44,max-frame-bytes = <16384>;
+			plan44,treset-us = <120>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&uart2m1_xfer_pins>;
+		};
+	};
+};

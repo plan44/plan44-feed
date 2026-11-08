@@ -1,0 +1,33 @@
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/pinctrl/rockchip.h>
+
+/* BOOT-TIME MERGE ONLY: the Rockchip pinctrl driver caches groups at probe.
+ * For dtbocfg use, define this group in the boot DT and reference it instead.
+ */
+/ {
+	fragment@0 {
+		target = <&pinctrl>;
+		__overlay__ {
+			p44-ws232 {
+				p44_ws232_uart1m0_tx: uart1m0-tx-only {
+					rockchip,pins = <0 RK_PB3 2 &pcfg_pull_up>;
+				};
+			};
+		};
+	};
+
+	fragment@1 {
+		target = <&uart1>;
+		__overlay__ {
+			compatible = "plan44,rv1103b-ws232";
+			status = "okay";
+			plan44,baud = <3000000>;
+			plan44,max-frame-bytes = <16384>;
+			plan44,treset-us = <120>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&p44_ws232_uart1m0_tx>;
+		};
+	};
+};

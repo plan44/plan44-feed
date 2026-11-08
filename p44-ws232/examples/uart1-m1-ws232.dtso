@@ -1,0 +1,22 @@
+/dts-v1/;
+/plugin/;
+
+/* Explicit UART1 M1 route; verify these pins are free on the application.
+ * This xfer group reserves both RX and TX. No other UART is changed.
+ * Do not stack this on an already-bound serial UART: activate at boot, or
+ * remove the serial-enabling overlay and its users before applying this one.
+ */
+/ {
+	fragment@0 {
+		target = <&uart1>;
+		__overlay__ {
+			compatible = "plan44,rv1103b-ws232";
+			status = "okay";
+			plan44,baud = <3000000>;
+			plan44,max-frame-bytes = <16384>;
+			plan44,treset-us = <120>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&uart1m1_xfer_pins>;
+		};
+	};
+};
