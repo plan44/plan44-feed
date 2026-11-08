@@ -1,6 +1,9 @@
 # p44-ws232: framed RV1103B UART TX DMA prototype
 
 Independent OpenWrt `kmod-p44-ws232` package, with module source in `src/`.
+The driver package installs only the kernel module. The optional
+`p44-ws232-utils` sub-package supplies `p44ws232-send` and `p44ws232-config`
+and depends on the driver; selecting the driver does not select the utilities.
 Uses the existing Rockchip DMAengine driver. No serial-core/kernel patch, no tty,
 no PIO fallback, no default autoload or pinmux changes. Hardware validation is
 pending. Initial backend is RV1103B UART0/1/2 (DesignWare). UART selection and
@@ -177,8 +180,9 @@ p44ws232-config -b 2800000 -t 150 /dev/p44ws232-uart1
 p44ws232-config -t 120 /dev/p44ws232-uart1
 ```
 
-The package installs `p44ws232-config` and stages the public header
-`src/p44ws232.h` as `<linux/p44ws232.h>` for builds. Example API use:
+The optional `p44-ws232-utils` package installs `p44ws232-config`. The source
+package stages the public header `src/p44ws232.h` as `<linux/p44ws232.h>` for
+SDK builds, including driver-only builds. Example API use:
 
 ```c
 #include <sys/ioctl.h>
@@ -223,10 +227,11 @@ shortens a reset already owed to the preceding frame. Subsequent frames use the
 new value. If the old frame has been idle longer than both intervals, a settings
 change adds no reset sleep.
 
-`p44ledchaintest -U` still leaves non-TTY baud alone. Configure it through the
-ioctl/helper first (including 2.5 Mbaud when desired); no new termios emulation is
-provided. Runtime configuration, especially switching rates with other UART DMA
-active, still needs hardware validation.
+`p44ledchaintest` 2.1-r6 and later leaves non-TTY settings alone with `-U`, and
+sets 2.5 Mbaud / TReset=120 us once at setup when `-U -o` is supplied. Use the
+ioctl/helper for other settings; no termios emulation is provided. Runtime
+configuration, especially switching rates with other UART DMA active, still
+needs hardware validation.
 
 ## Parallel UARTs
 
@@ -246,8 +251,9 @@ is provided.
 
 ## Sending a test frame
 
-The package installs `p44ws232-send DEVICE FILE`: it reads a whole regular file,
-then performs exactly one write, with no retry of partial frames. By default it
+The optional `p44-ws232-utils` package installs `p44ws232-send DEVICE FILE`:
+it reads a whole regular file, then performs exactly one write, with no retry
+of partial frames. By default it
 returns after acceptance; add `--wait` to call fsync and wait for drain/errors. The existing
 tty application must be adapted to omit termios and use this framed interface.
 Do not rely on `cat`/`dd` chunk sizes for a larger-than-4-KiB test.
@@ -272,6 +278,8 @@ In an Omega4-configured buildroot:
 ./scripts/feeds update -i plan44
 ./scripts/feeds install -p plan44 kmod-p44-ws232
 # Select Kernel modules -> Other modules -> kmod-p44-ws232 in menuconfig.
+# Optionally select plan44 -> Utilities -> p44-ws232-utils.
+# Use M for installable APKs, Y only for packages wanted in the image.
 make package/feeds/plan44/p44-ws232/compile V=s
 ```
 
@@ -280,6 +288,8 @@ matching firmware kernel/config; do not assume an older deployed image matches.
 The repository's `validation/build-p44-ws232.py` can build this one package from
 the saved Omega4 config without changing the active target config. It requires
 the already-prepared external kernel/toolchain and does not build a world image.
+By default it checks the driver-only build; pass `--with-utils` to build both
+APKs and compile the optional utilities.
 
 Host ASan/UBSan tests exercise the actual asynchronous write, completion worker,
 join/fsync and removal functions with injected DMA/setup/termination/drain failures,
