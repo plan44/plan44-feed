@@ -24,6 +24,23 @@ or, in UART mode for older chips (WS2812)
 
     p44ledchaintest -U -o /dev/ttyS3
 
+`-U` also supports p44-ws232 devices, for example:
+
+    p44ledchaintest -U -n 1024 -r 0 -S /dev/p44ws232-uart1
+
+For a non-TTY p44-ws232 fd, `-U -o` sends one SET_CONFIG ioctl during setup,
+setting **2.5 Mbaud and TReset=120 us**. Without `-o`, no configuration ioctl is
+issued: the driver's existing baud and TReset are preserved, including custom
+settings. SET failure is reported before transmitting; ordinary TTY setup keeps
+its existing behaviour. The OpenWrt recipe sets `ENABLE_P44_WS232=1` only when
+`CONFIG_PACKAGE_kmod-p44-ws232` is selected as Y or M. A conditional build
+dependency stages the public `<linux/p44ws232.h>` header before compilation.
+Other builds use `ENABLE_P44_WS232=0`, need no driver header, and retain ordinary
+UART/raw LED support. No driver package is selected by this utility.
+Standalone builds default to disabled; to enable, provide
+`CPPFLAGS="-DENABLE_P44_WS232=1 -I/path/to/target-sysroot/usr/include"` with a
+matching compiler/sysroot.
+
 
 **Note**: if the p44-ledchain driver is in *variable led type mode*, the data stream always needs to contain a header specifying the led type parameters. See p44-ledchain README for details. This header can be sent with *p44ledchaintest* using the `-H` option:
 

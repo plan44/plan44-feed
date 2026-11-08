@@ -9,15 +9,19 @@ PKG_NAME:=p44ledchaintest
 # version of what we are downloading
 PKG_VERSION:=2.1
 # version of this makefile
-PKG_RELEASE:=4
+PKG_RELEASE:=8
 
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)
+PKG_CONFIG_DEPENDS:=CONFIG_PACKAGE_kmod-p44-ws232
+PKG_BUILD_DEPENDS:=PACKAGE_kmod-p44-ws232:p44-ws232
 PKG_CHECK_FORMAT_SECURITY:=0
 
 # MIPS16 support leads to strange "{standard input}: Assembler messages:", so we turn it off (not needed anyway)
 PKG_USE_MIPS16:=0
 
 include $(INCLUDE_DIR)/package.mk
+
+TARGET_CPPFLAGS += -DENABLE_P44_WS232=$(if $(filter y m,$(CONFIG_PACKAGE_kmod-p44-ws232)),1,0)
 
 define Package/$(PKG_NAME)
   DEPENDS:=$(C_DEPENDS)
@@ -29,7 +33,7 @@ define Package/$(PKG_NAME)
 endef
 
 define Package/$(PKG_NAME)/description
-  tool to (stress) test p44-ledchain kernel driver
+  tool to (stress) test p44-ledchain and UART/WS232 LED outputs
 endef
 
 

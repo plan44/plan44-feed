@@ -17,8 +17,11 @@
 #include <termios.h>
 #include <errno.h>
 #include <unistd.h>
-#ifdef __APPLE__
 #include <sys/ioctl.h>
+#if ENABLE_P44_WS232
+#include <linux/p44ws232.h>
+#endif
+#ifdef __APPLE__
 #include <IOKit/serial/ioss.h> // for IOSSIOSPEED
 #endif
 
@@ -39,7 +42,9 @@ static void usage(const char *name)
   fprintf(stderr, "    -2 : LED needs 2 bytes per channel (default=1)\n");
   fprintf(stderr, "    -4 : LED has 4 channles (default=3)\n");
   fprintf(stderr, "    -U : led chain device is an UART, using 7-N-1 @ 3Mbaud, inverse WS28xx at TX\n");
-  fprintf(stderr, "    -o : (only with -U) old, slower led chip (WS2812) timing, 7-1-N @ 2.5Mbaud\n");
+  fprintf(stderr, "         also supports p44-ws232 devices (no termios; keep driver settings unless -o)\n");
+  fprintf(stderr, "    -o : (only with -U) old, slower led chip (WS2812) timing, 7-N-1 @ 2.5Mbaud\n");
+  fprintf(stderr, "         p44-ws232: set 2.5Mbaud and TReset=120us; without -o keep driver settings\n");
   fprintf(stderr, "    -g : use gamma correction for output\n");
   fprintf(stderr, "    -i interval[ms] : update interval (default: %d)\n", DEFAULT_UPDATEINTERVAL_MS);
   fprintf(stderr, "    -r repeats : how many repeated updates, 0=continuously, (default: %d)\n", DEFAULT_NUMREPEATS);
@@ -124,8 +129,7 @@ enum {
 };
 int mode = mode_static;
 
-const int maxchains = 4;
-const int maxhdrlen = 20;
+enum { maxchains = 4, maxhdrlen = 20 };
 
 
 void setLed(int ledidx, uint16_t* color)
@@ -167,53 +171,86 @@ void scanhexcol(const char* arg, uint16_t* col)
 // set to see data dumps on stdout
 #define UARTDEBUG 0
 
-static int setupUart(int aUartFd, int aSlowTiming)
+static int setupUart(int aUartFd, int aSlowTiming, int aIsTTY)
 {
   int ret = 0;
 
-  #ifdef __APPLE__
-  // macOS does not have non-standard baud rate codes, but separate speed setting API
-  int baudRateCode = B9600; // dummy but standard
-  speed_t speed = aSlowTiming ? 2500000 : 3000000; // actual speed we need
-  #else
-  int baudRateCode = aSlowTiming ? B2500000 : B3000000;
-  #endif
-  struct termios newtio;
-  memset(&newtio, 0, sizeof(newtio));
-  // - charsize, stopbits, parity, no modem control lines (local), reading enabled
-  newtio.c_cflag =
-    CS7 |
-    0 | // !CSTOPB : no second stop bit
-    0 | // !PARENB and !PARODD : no parity
-    CLOCAL | // ignore status lines
-    0; // !CREAD : do not enable receiver
-  // - ignore parity errors (just to make sure)
-  newtio.c_iflag = IGNPAR;
-  // - no output control
-  newtio.c_oflag = 0;
-  // - no input control (non-canonical)
-  newtio.c_lflag = 0;
-  // - no inter-char time
-  newtio.c_cc[VTIME]    = 0;   /* inter-character timer unused */
-  // - receive every single char seperately
-  newtio.c_cc[VMIN]     = 1;   /* blocking read until 1 chars received */
-  // - set speed (as this ors into c_cflag, this must be after setting c_cflag initial value)
-  cfsetspeed(&newtio, baudRateCode);
-  tcflush(aUartFd, TCIFLUSH);
-  // now apply new settings
-  ret = tcsetattr(aUartFd, TCSANOW, &newtio);
-  #ifdef __APPLE__
-  // on macOS, we need to set the non-standard speed separately
-  if (ret>=0) {
-    ret = ioctl(aUartFd, IOSSIOSPEED, &speed);
+  if (!aIsTTY) {
+    // p44-ws232 driver, has special ioctl to set params
+    int flags = fcntl(aUartFd, F_GETFL);
+    if (flags < 0) return -1;
+    if (fcntl(aUartFd, F_SETFL, flags & ~O_NONBLOCK)<0) return -1;
+    if (aSlowTiming) {
+      #if ENABLE_P44_WS232
+      struct p44ws232_config config = { .baud = 2500000, .treset_us = 120 };
+      return ioctl(aUartFd, P44WS232_IOC_SET_CONFIG, &config);
+      #else
+      // we do not have p44-ws232 support
+      errno = ENOTSUP;
+      return -1;
+      #endif
+    }
+    return 0;
   }
-  #endif // __APPLE__
-  return ret;
+  else {
+    #ifdef __APPLE__
+    // macOS does not have non-standard baud rate codes, but separate speed setting API
+    int baudRateCode = B9600; // dummy but standard
+    speed_t speed = aSlowTiming ? 2500000 : 3000000; // actual speed we need
+    #else
+    int baudRateCode = aSlowTiming ? B2500000 : B3000000;
+    #endif
+    struct termios newtio;
+    memset(&newtio, 0, sizeof(newtio));
+    // - charsize, stopbits, parity, no modem control lines (local), reading enabled
+    newtio.c_cflag =
+      CS7 |
+      0 | // !CSTOPB : no second stop bit
+      0 | // !PARENB and !PARODD : no parity
+      CLOCAL | // ignore status lines
+      0; // !CREAD : do not enable receiver
+    // - ignore parity errors (just to make sure)
+    newtio.c_iflag = IGNPAR;
+    // - no output control
+    newtio.c_oflag = 0;
+    // - no input control (non-canonical)
+    newtio.c_lflag = 0;
+    // - no inter-char time
+    newtio.c_cc[VTIME]    = 0;   /* inter-character timer unused */
+    // - receive every single char seperately
+    newtio.c_cc[VMIN]     = 1;   /* blocking read until 1 chars received */
+    // - set speed (as this ors into c_cflag, this must be after setting c_cflag initial value)
+    cfsetspeed(&newtio, baudRateCode);
+    if (tcflush(aUartFd, TCIFLUSH)<0) return -1;
+    // now apply new settings
+    ret = tcsetattr(aUartFd, TCSANOW, &newtio);
+    #ifdef __APPLE__
+    // on macOS, we need to set the non-standard speed separately
+    if (ret>=0) {
+      ret = ioctl(aUartFd, IOSSIOSPEED, &speed);
+    }
+    #endif // __APPLE__
+    return ret;
+  }
 }
 
 
+static int writeFrame(int fd, const void *data, size_t size, const char *name)
+{
+  ssize_t written = write(fd, data, size);
+  if (written < 0) {
+    fprintf(stderr, "frame write to '%s' failed: %s\n", name, strerror(errno));
+    return -1;
+  }
+  if ((size_t)written != size) {
+    fprintf(stderr, "short frame write to '%s': %zd of %zu bytes accepted; frame may be interrupted\n", name, written, size);
+    return -1;
+  }
+  return 0;
+}
 
-void sendToUart(int aUartFd, uint8_t* aLedData, size_t aLedDataSize)
+
+static int sendToUart(int aUartFd, int isTty, const char *name, uint8_t* aLedData, size_t aLedDataSize)
 {
   // We can generate appropriate WS28xx timing using 7-N-1 @ 3Mhz
   // - UART are LSBit first
@@ -227,6 +264,10 @@ void sendToUart(int aUartFd, uint8_t* aLedData, size_t aLedDataSize)
   // WS28xx : |   1   | LED1 |   0  |   1  | LED0 |   0  |   1  | next |   0  |
   size_t uartDataSize = (aLedDataSize*8+2)/3;
   uint8_t* uartData = malloc(uartDataSize);
+  if (!uartData) {
+    fprintf(stderr, "cannot allocate encoded frame for '%s': %s\n", name, strerror(errno));
+    return -1;
+  }
   uint8_t* outP = uartData;
   int outBitMask = 0x01; // first LED data bit in UART output
   uint8_t uartByte = 0;
@@ -255,8 +296,11 @@ void sendToUart(int aUartFd, uint8_t* aLedData, size_t aLedDataSize)
     }
   }
   // send
-  write(aUartFd, uartData, uartDataSize);
-  tcflush(aUartFd, TCIFLUSH);
+  int ret = writeFrame(aUartFd, uartData, uartDataSize, name);
+  if (ret == 0 && isTty && tcflush(aUartFd, TCIFLUSH) < 0) {
+    fprintf(stderr, "cannot flush UART input for '%s': %s\n", name, strerror(errno));
+    ret = -1;
+  }
   #if UARTDEBUG
   printf("uartdata[%d]: ", uartDataSize);
   outP = uartData;
@@ -268,12 +312,15 @@ void sendToUart(int aUartFd, uint8_t* aLedData, size_t aLedDataSize)
   #endif
   // done
   free(uartData);
+  return ret;
 }
 
 
 int main(int argc, char **argv)
 {
   int chainFds[maxchains];
+  int chainIsTty[maxchains];
+  const char *chainNames[maxchains];
   int numchains;
   int loopidx, cidx, lidx, eidx, bidx;
   struct timespec ts;
@@ -362,15 +409,22 @@ int main(int argc, char **argv)
   // open chains
   numchains = 0;
   while (optind<argc) {
+    if (numchains >= maxchains) {
+      fprintf(stderr, "at most %d LED chain devices can be specified\n", maxchains);
+      exit(1);
+    }
+    chainNames[numchains] = argv[optind];
+    chainIsTty[numchains] = 0;
     chainFds[numchains] = open(argv[optind], O_RDWR|O_NONBLOCK);
     if (chainFds[numchains]<0) {
       fprintf(stderr, "cannot open ledchain device '%s': %s\n", argv[optind], strerror(errno));
       exit(1);
     }
     else if (uart) {
-      // must also set uart params
-      if (setupUart(chainFds[numchains], oldchiptiming)<0) {
-        fprintf(stderr, "UART mode. Cannot set serial speed and options for '%s': %s\n", argv[optind], strerror(errno));
+      // determine if regular tty
+      chainIsTty[numchains] = isatty(chainFds[numchains]);
+      if (setupUart(chainFds[numchains], oldchiptiming, chainIsTty[numchains])<0) {
+        fprintf(stderr, "cannot configure UART output '%s': %s\n", argv[optind], strerror(errno));
         exit(1);
       }
     }
@@ -436,20 +490,22 @@ int main(int argc, char **argv)
     for (cidx = 0; cidx<numchains; cidx++) {
       if (uart) {
         // UART, need to
-        sendToUart(chainFds[cidx], rawbuffer, numleds*numchannels*chanbytes+hdrlen);
+        if (sendToUart(chainFds[cidx], chainIsTty[cidx], chainNames[cidx], rawbuffer, numleds*numchannels*chanbytes+hdrlen)<0) exit(1);
       }
       else {
         // raw LED device, can send data directly
-        write(chainFds[cidx], rawbuffer, numleds*numchannels*chanbytes+hdrlen);
+        if (writeFrame(chainFds[cidx], rawbuffer, numleds*numchannels*chanbytes+hdrlen, chainNames[cidx])<0) exit(1);
       }
     }
     afterUpdate = now();
     // calculate remaining wait time
     wait = interval*1000 - (afterUpdate-loopStart);
     // wait
-    ts.tv_sec = wait/1000000;
-    ts.tv_nsec = (wait%1000000)*1000;
-    nanosleep(&ts, NULL);
+    if (wait > 0) {
+      ts.tv_sec = wait/1000000;
+      ts.tv_nsec = (wait%1000000)*1000;
+      nanosleep(&ts, NULL);
+    }
     lastAfterSleep = afterSleep;
     afterSleep = now();
     total = now()-start;
@@ -476,6 +532,11 @@ int main(int argc, char **argv)
   printf("TOTAL time: %lld, average per loop: %lld [microseconds]\n", total, total/loopidx);
   // close
   for (cidx = 0; cidx<numchains; cidx++) {
+    // Join only the final asynchronous frame, never serialize every update.
+    if (uart && !chainIsTty[cidx] && fsync(chainFds[cidx])<0) {
+      fprintf(stderr, "cannot wait for final frame on '%s': %s\n", chainNames[cidx], strerror(errno));
+      exit(1);
+    }
     close(chainFds[cidx]);
   }
   // free buffer
