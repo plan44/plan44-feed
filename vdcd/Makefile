@@ -7,12 +7,12 @@ include $(TOPDIR)/rules.mk
 # name
 PKG_NAME:=vdcd
 # version of what we are downloading
-PKG_VERSION:=2.8.4.6
+PKG_VERSION:=2.8.4.12
 # version of this makefile
-PKG_RELEASE:=287
+PKG_RELEASE:=294
 
 PKG_SOURCE_PROTO:=git
-PKG_SOURCE_VERSION:=c98674f6fb95525f898ab331b210baea2bc6e41f
+PKG_SOURCE_VERSION:=390bada8bf8de4b487062e7449d83bd388005b1f
 # Hash can be regenerated with make package/${PKG_NAME}/check FIXUP=1
 PKG_MIRROR_HASH:=skip
 PKG_SOURCE_URL:=https://github.com/plan44/vdcd.git
@@ -30,10 +30,13 @@ PKG_LICENSE_FILES:=COPYING
 PKG_USE_MIPS16:=0
 PKG_BUILD_PARALLEL:=1
 
-PKG_BUILD_DEPENDS := protobuf-c/host
+PKG_CONFIG_DEPENDS += CONFIG_PACKAGE_kmod-p44-ws232
+PKG_BUILD_DEPENDS := protobuf-c/host PACKAGE_kmod-p44-ws232:p44-ws232
 
 include $(INCLUDE_DIR)/package.mk
 include $(INCLUDE_DIR)/cmake.mk
+
+TARGET_CPPFLAGS += -DENABLE_P44_WS232=$(if $(filter y m,$(CONFIG_PACKAGE_kmod-p44-ws232)),1,0)
 
 define Package/$(PKG_NAME)
 	DEPENDS:=+libstdcpp +boost +libjson-c +libprotobuf-c +libsqlite3 +libopenssl +libavahi-client +librt \
