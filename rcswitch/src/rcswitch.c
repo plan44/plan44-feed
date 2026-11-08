@@ -23,11 +23,13 @@
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
-#include <linux/gpio.h>
+#include <linux/gpio/consumer.h>
+#include <linux/gpio/machine.h>
+#include <linux/device.h>
 #include <linux/delay.h>
 #include <linux/spinlock.h>
 
-#ifdef CONFIG_ARM
+#ifdef CONFIG_ARCH_BCM2835
 #define RASPI
 #endif
 
@@ -51,21 +53,32 @@ static int pulse_duration = 350;
 /* How many times to repeat a message */
 static int tx_repeat = 10;
 
-/* Module param for TX-GPIO */
-module_param(tx_gpio, int, 0);
+/* Controller label plus offsets; optional DT line names override offsets. */
 #ifdef RASPI
-MODULE_PARM_DESC(tx_gpio, "Number of GPIO to which TX of 434Mhz sender is connected (17).");
+static char *gpio_chip = "pinctrl-bcm2835";
 #else
-MODULE_PARM_DESC(tx_gpio, "Number of GPIO to which TX of 434Mhz sender is connected (default 9/CTS).");
+static char *gpio_chip;
 #endif
+static char *tx_line;
+static char *en_line;
+static struct device *rcswitch_dev;
+static struct gpio_desc *tx_desc;
+static struct gpio_desc *en_desc;
+static struct gpiod_lookup_table rcswitch_gpios = {
+    .dev_id = "rcswitch",
+    .table = { {}, {}, {} },
+};
 
-/* Module param for EN-GPIO */
+module_param(gpio_chip, charp, 0);
+MODULE_PARM_DESC(gpio_chip, "GPIO controller label (Pi 1-3: pinctrl-bcm2835; Pi 4: pinctrl-bcm2711)");
+module_param(tx_gpio, int, 0);
+MODULE_PARM_DESC(tx_gpio, "TX line offset within gpio_chip (not an absolute GPIO number)");
 module_param(en_gpio, int, 0);
-#ifdef RASPI
-MODULE_PARM_DESC(en_gpio, "Number of GPIO to which 3v3 of 434Mhz sender is connected (default -1, -1 to not use EN).");
-#else
-MODULE_PARM_DESC(en_gpio, "Number of GPIO to which 3v3 of 434Mhz sender is connected (default 7/RTS, -1 to not use EN).");
-#endif
+MODULE_PARM_DESC(en_gpio, "Enable line offset within gpio_chip (-1 disables enable)");
+module_param(tx_line, charp, 0);
+MODULE_PARM_DESC(tx_line, "TX GPIO line name; overrides gpio_chip/tx_gpio lookup");
+module_param(en_line, charp, 0);
+MODULE_PARM_DESC(en_line, "Enable GPIO line name; overrides gpio_chip/en_gpio lookup");
 
 /* Module param for pulse duration */
 module_param(pulse_duration, int, 0);
@@ -101,9 +114,9 @@ static struct kobj_attribute command_attribute = __ATTR(command, 0220, NULL, sys
 /* SYSFS: get power state: on (1)/off (0)/disabled (-1) */
 static ssize_t sysfs_power_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
 {
-    if(en_gpio != -1)
+    if(en_desc)
     {
-        return sprintf(buf, "%d\n", gpio_get_value(en_gpio));
+        return sprintf(buf, "%d\n", gpiod_get_value(en_desc));
     }
 
     return sprintf(buf, "%d\n", -1);
@@ -112,15 +125,15 @@ static ssize_t sysfs_power_show(struct kobject *kobj, struct kobj_attribute *att
 /* SYSFS: set power state to on (1)/off (0) */
 static ssize_t sysfs_power_store(struct kobject *kobj, struct kobj_attribute *attr, const char *buf, size_t count)
 {
-    if(en_gpio != -1 && count >= 1)
+    if(en_desc && count >= 1)
     {
         if(buf[0] == '1')
         {
-            gpio_set_value(en_gpio, 1);
+            gpiod_set_value(en_desc, 1);
         }
         else if(buf[0] == '0')
         {
-            gpio_set_value(en_gpio, 0);
+            gpiod_set_value(en_desc, 0);
         }
     }
 
@@ -233,9 +246,9 @@ static char *get_code_word(char* group, int channel_code, int status)
  */
 static void transmit(int high_count, int low_count)
 {
-    gpio_set_value(tx_gpio, 1);
+    gpiod_set_value(tx_desc, 1);
     udelay(pulse_duration * high_count);
-    gpio_set_value(tx_gpio, 0);
+    gpiod_set_value(tx_desc, 0);
     udelay(pulse_duration * low_count);
 }
 
@@ -352,91 +365,106 @@ static void send(const char *command)
 /**
  * Module init function
  */
+/* Named-line lookups use U16_MAX; other lookups use a chip label and offset. */
+static int configure_lookup(struct gpiod_lookup *lookup, const char *con_id,
+                            const char *line, int offset)
+{
+    if (line && *line) {
+        *lookup = GPIO_LOOKUP(line, U16_MAX, con_id, GPIO_ACTIVE_HIGH);
+        return 0;
+    }
+    if (!gpio_chip || !*gpio_chip || offset < 0 || offset >= U16_MAX)
+        return -EINVAL;
+    *lookup = GPIO_LOOKUP(gpio_chip, offset, con_id, GPIO_ACTIVE_HIGH);
+    return 0;
+}
+
+static void release_gpios(void)
+{
+    if (en_desc) {
+        gpiod_set_value_cansleep(en_desc, 0);
+        gpiod_put(en_desc);
+    }
+    if (tx_desc) {
+        gpiod_set_value_cansleep(tx_desc, 0);
+        gpiod_put(tx_desc);
+    }
+    root_device_unregister(rcswitch_dev);
+    gpiod_remove_lookup_table(&rcswitch_gpios);
+}
+
 static int __init rcswitch_init(void)
 {
-    int ret = 0;
+    bool use_en = (en_line && *en_line) || en_gpio != -1;
+    int ret;
 
-    printk(KERN_INFO "rcswitch: init");
-    printk(KERN_INFO "rcswitch: using tx_repeat of %d\n", tx_repeat);
+    ret = configure_lookup(&rcswitch_gpios.table[0], "tx", tx_line, tx_gpio);
+    if (ret)
+        return ret;
+    if (use_en) {
+        ret = configure_lookup(&rcswitch_gpios.table[1], "en", en_line, en_gpio);
+        if (ret)
+            return ret;
+    }
 
-    /* register TX-GPIO */
-    ret = gpio_request_one(tx_gpio, GPIOF_OUT_INIT_LOW, "rcswitch_tx");
-
-    if(ret)
-    {
-        printk(KERN_ERR "rcswitch: unable to request GPIO for TX: %d\n", ret);
+    gpiod_add_lookup_table(&rcswitch_gpios);
+    rcswitch_dev = root_device_register("rcswitch");
+    if (IS_ERR(rcswitch_dev)) {
+        ret = PTR_ERR(rcswitch_dev);
+        gpiod_remove_lookup_table(&rcswitch_gpios);
         return ret;
     }
 
-    printk(KERN_INFO "rcswitch: using gpio #%d for TX\n", tx_gpio);
-
-    if(en_gpio != -1)
-    {
-        /* register EN-GPIO */
-        ret = gpio_request_one(en_gpio, GPIOF_OUT_INIT_HIGH, "rcswitch_en");
-
-        if(ret)
-        {
-            printk(KERN_ERR "rcswitch: unable to request GPIO for EN: %d\n", ret);
-            goto err_free_tx;
-        }
-
-        printk(KERN_INFO "rcswitch: using gpio #%d for EN\n", en_gpio);
+    tx_desc = gpiod_get(rcswitch_dev, "tx", GPIOD_OUT_LOW);
+    if (IS_ERR(tx_desc)) {
+        ret = PTR_ERR(tx_desc);
+        tx_desc = NULL;
+        goto err_release;
     }
-    else
-    {
-        printk(KERN_INFO "rcswitch: EN disabled\n");
+    /* udelay-based RF timing cannot use GPIO controllers that may sleep. */
+    if (gpiod_cansleep(tx_desc)) {
+        ret = -EOPNOTSUPP;
+        goto err_release;
+    }
+    if (use_en) {
+        en_desc = gpiod_get(rcswitch_dev, "en", GPIOD_OUT_LOW);
+        if (IS_ERR(en_desc)) {
+            ret = PTR_ERR(en_desc);
+            en_desc = NULL;
+            goto err_release;
+        }
+        if (gpiod_cansleep(en_desc)) {
+            ret = -EOPNOTSUPP;
+            goto err_release;
+        }
+        gpiod_set_value(en_desc, 1);
     }
 
     /* Publish callbacks only after all GPIOs are ready. */
     rcswitch_kobj = kobject_create_and_add("rcswitch", kernel_kobj);
     if (!rcswitch_kobj) {
         ret = -ENOMEM;
-        goto err_free_en;
+        goto err_release;
     }
-
     ret = sysfs_create_group(rcswitch_kobj, &attr_group);
     if (ret) {
         kobject_put(rcswitch_kobj);
-        goto err_free_en;
+        goto err_release;
     }
-
-    printk(KERN_INFO "rcswitch: registered command interface under: /sys/kernel/rcswitch/command\n");
-    printk(KERN_INFO "rcswitch: registered power   interface under: /sys/kernel/rcswitch/power\n");
+    pr_info("rcswitch: ready; tx_repeat=%d, command=/sys/kernel/rcswitch/command\n", tx_repeat);
     return 0;
 
-err_free_en:
-    if (en_gpio != -1) {
-        gpio_set_value(en_gpio, 0);
-        gpio_free(en_gpio);
-    }
-err_free_tx:
-    gpio_set_value(tx_gpio, 0);
-    gpio_free(tx_gpio);
+err_release:
+    pr_err("rcswitch: GPIO/sysfs initialization failed: %d\n", ret);
+    release_gpios();
     return ret;
 }
 
-/**
- * Module exit function
- */
 static void __exit rcswitch_exit(void)
 {
-    printk(KERN_INFO "rcswitch: exit\n");
-
-    /* Remove callbacks and wait for active accesses before releasing GPIOs. */
     sysfs_remove_group(rcswitch_kobj, &attr_group);
     kobject_put(rcswitch_kobj);
-
-
-    /* set to low */
-    gpio_set_value(tx_gpio, 0);
-    gpio_free(tx_gpio);
-
-    if(en_gpio != -1)
-    {
-        gpio_set_value(en_gpio, 0);
-        gpio_free(en_gpio);
-    }
+    release_gpios();
 }
 
 MODULE_LICENSE("GPL");

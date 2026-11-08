@@ -17,23 +17,43 @@ warns about and masks world-write permissions at runtime, so the old compile-tim
 permission-check override is no longer sufficient. Root retains write access;
 adjust group ownership where non-root application access is required.
 
-The module parameters still take absolute Linux GPIO numbers. The Pi's
-`pinctrl-bcm2835` / `pinctrl-bcm2711` driver now uses a dynamic GPIO base, so the
-historic `tx_gpio=17` default need not address BCM GPIO17. Inspect the controller:
+Release 5 replaces global GPIO numbers with the kernel GPIO descriptor consumer
+API. No userspace libgpiod library is required. RF pulse generation remains in
+the kernel and the sysfs command interface is unchanged.
+
+Choose either a controller label and chip-relative offset:
 
 ```sh
-for chip in /sys/class/gpio/gpiochip*; do
-  echo "$chip"
-  cat "$chip/label" "$chip/base" "$chip/ngpio"
-done
+# Pi 1/2/3 (BCM GPIO17, not physical header pin 17)
+insmod rcswitch gpio_chip=pinctrl-bcm2835 tx_gpio=17 en_gpio=-1
+# Pi 4
+insmod rcswitch gpio_chip=pinctrl-bcm2711 tx_gpio=17 en_gpio=-1
 ```
 
-For the main BCM pinctrl controller, use `tx_gpio=<base + BCM pin number>`;
-for example, a reported base of 512 means BCM GPIO17 is `tx_gpio=529`.
-Do not assume that base across boards or boots. Keep `en_gpio=-1` unless a
-separate enable line is actually wired. RF timing and the chosen pin must be
-verified on hardware. With a wrong/unavailable GPIO, release 4 should fail to
-load cleanly without leaving `/sys/kernel/rcswitch` behind.
+Or use the GPIO line name supplied by the board DT:
+
+```sh
+insmod rcswitch tx_line=GPIO17 en_gpio=-1
+```
+
+`tx_line` overrides the controller/offset lookup for TX. `en_line` similarly
+selects an optional enable line by name and enables it even with `en_gpio=-1`.
+Named-line lookup uses the first matching name in the system; if names are
+ambiguous, use the explicit controller-label/offset form. Names are case-sensitive.
+Use `gpioinfo` (if installed) or the gpiochip sysfs `label` files to inspect the
+live board. DT source labels such as `&gpio` are not controller label strings.
+
+**Compatibility change:** `tx_gpio` and `en_gpio` now mean chip-relative offsets,
+not absolute Linux GPIO numbers. Do not add the dynamic controller base. Existing
+Pi configurations using BCM pin numbers work with the appropriate `gpio_chip`;
+configurations containing absolute numbers must be updated. Pi defaults are
+`pinctrl-bcm2835`, TX offset 17, enable disabled. Other platforms must specify
+`gpio_chip` or named lines explicitly; there is no implicit global-number fallback.
+
+Only non-sleeping GPIO controllers are supported, preserving the udelay-based
+pulse path. GPIO ownership is acquired through gpiod_get/put; initialization
+failure and unload remove callbacks before releasing resources. RF timing,
+GPIO selection, failure cleanup and unload/reload still need hardware checks.
 
 This README is also an extract of the original, containing the relevant parts for
 operating the kernel module via sysfs, but leaves out information which only applies
@@ -75,9 +95,9 @@ To load the kernel module at bootup, add the following to
 
 The module knows the following parameters:
 
-	tx_gpio		- Number of GPIO to which TX of 433Mhz sender is connected (default 9/CTS). (int)
+	tx_gpio		- TX chip-relative offset (Pi default 17; other platforms 9). (int)
 
-	en_gpio		- Number of GPIO to which 3v3 of 433Mhz sender is connected (default 7/RTS). (int)
+	en_gpio		- Enable chip-relative offset (Pi default -1; other platforms 7). (int)
 			  Note: use -1 to disable use of enable GPIO.
 
 	pulse_duration	- Duration of a single pulse in usec. (default 350) (int)
@@ -87,11 +107,11 @@ The module knows the following parameters:
 
 E.g. if connected to CTS/RTS on the Carambola:
 
-	insmod /opt/rcswitch/module/rcswitch.ko tx_gpio=9 en_gpio=7
+	insmod /opt/rcswitch/module/rcswitch.ko gpio_chip=<controller-label> tx_gpio=9 en_gpio=7
 
 Or if TX is connected to pin 17 on RasPi, and Vcc to 5V:
 
-	insmod /opt/rcswitch/module/rcswitch.ko tx_gpio=17 en_gpio=-1
+	insmod /opt/rcswitch/module/rcswitch.ko gpio_chip=pinctrl-bcm2835 tx_gpio=17 en_gpio=-1
 
 
 Usage
