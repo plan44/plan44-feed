@@ -583,7 +583,8 @@ static int __init ws_init(void)
 	struct resource res;
 	int ret;
 
-	if (uart < -1 || uart >= ARRAY_SIZE(uart_bases))
+	/* Keep the -1 DT-only sentinel signed when checking the array bound. */
+	if (uart < -1 || uart >= (int)ARRAY_SIZE(uart_bases))
 		return -EINVAL;
 	if (uart >= 0) {
 		for_each_compatible_node(np, NULL, "rockchip,rv1103b-uart") {
