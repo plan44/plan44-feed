@@ -5,6 +5,15 @@ do_apply_dt_overlays() {
 	mount configfs -t configfs /sys/kernel/config
 	local overlays_dir="/sys/kernel/config/device-tree/overlays"
 	[ -d "$overlays_dir" ] || return 0
+	# Opt-in: release a boot-console UART before overlays can reuse its pins.
+	# The flag contains its driver/device symlink; unbind also unregisters it.
+	if [ -r /etc/dtbocfg.release-console ]; then
+		local console_device="$(cat /etc/dtbocfg.release-console)"
+		if [ -L "$console_device" ]; then
+			echo " - releasing boot console '$console_device'"
+			echo "${console_device##*/}" >"${console_device%/*}/unbind" || return 1
+		fi
+	fi
 	local dto dtoname
 	for dto in /lib/firmware/device-tree/overlays/*.dtbo ; do
 		[ -r "$dto" ] || continue
