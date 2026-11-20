@@ -11,6 +11,7 @@
     },
     "write": {
       "ubus": {
+        "p44mcp": [ "tokens", "usercontext" ],
         "vdcd": [ "*" ],
         "p44dev": [ "*" ],
         "leddata": [ "*" ],
