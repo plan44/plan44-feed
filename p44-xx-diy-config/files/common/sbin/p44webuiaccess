@@ -44,6 +44,12 @@ if [ -x "${UHTTPD}" ]; then
     uci set uhttpd.main.ubus_socket='/var/run/ubus/ubus.sock'
     uci set uhttpd.main.ubus_cors='0'
   fi
+  # Explicit opt-in, independent of the safe-password decision above.
+  SCRIPTAPI_ALIAS="/api/json/scriptapi=/cgi-bin/p44scriptapi"
+  uci -q del_list uhttpd.main.alias="${SCRIPTAPI_ALIAS}"
+  if [ "$(cat /flash/p44_property_scriptapi_legacy 2>/dev/null)" = "1" ]; then
+    uci add_list uhttpd.main.alias="${SCRIPTAPI_ALIAS}"
+  fi
   uci commit uhttpd
   /etc/init.d/uhttpd reload
 fi
